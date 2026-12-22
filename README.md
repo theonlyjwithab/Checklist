@@ -61,6 +61,8 @@ npm test
 npm run dev
 ```
 
+`npm run build:demo` baut in `frontend/dist-demo/` eine Vorschau als einzelne HTML-Datei. Sie läuft ohne Server mit Beispieldaten im Browser und prüft keine Passwörter.
+
 Alle Endpunkte verlangen eine Sitzung, außer denen im Router `public` (`backend/packliste/app.py`). Ein Test prüft das für jeden Endpunkt.
 
 Neue Konten bekommen eine eigene Kopie von `backend/packliste/startvorlagen.json`.
