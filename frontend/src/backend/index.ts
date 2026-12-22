@@ -125,7 +125,7 @@ export const backend = {
 
   getCatalog: () => get<Catalog>('/catalog'),
   addItem: (input: { name: string; category: string; templateIds: string[] }) => post('/items', input),
-  updateItem: (id: string, input: { name: string; category: string }) => put(`/items/${id}`, input),
+  updateItem: (id: string, input: { name: string; category: string; templateIds: string[] }) => put(`/items/${id}`, input),
   deleteItem: (id: string) => del(`/items/${id}`),
   createTemplate: (input: { name: string; baseId: string | null }) =>
     post<{ id: string }>('/templates', input).then((r) => r.id),

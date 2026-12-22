@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { backend } from '../backend'
 import type { Item, Template } from '../backend/types'
 import { errorText, go, useData } from '../hooks'
-import { CATEGORIES, groupByCategory } from '../lib'
-import { CategoryField, ConfirmDialog, Dialog, Field, Form, Notice } from '../ui'
+import { groupByCategory } from '../lib'
+import { ConfirmDialog, Dialog, Field, Form, Notice } from '../ui'
+import { ItemDialog } from './ItemDialog'
 
 export function TemplatePage({ id }: { id: string }) {
   const { data: catalog, setData, error, reload } = useData(() => backend.getCatalog(), [])
@@ -120,9 +121,9 @@ export function TemplatePage({ id }: { id: string }) {
       {editItem && (
         <ItemDialog
           item={editItem === 'new' ? null : editItem}
-          initialName={editItem === 'new' ? search.trim() : editItem.name}
-          template={template}
-          categories={catalog.items.map((i) => i.category)}
+          initialName={search.trim()}
+          initialTemplateIds={[template.id]}
+          catalog={catalog}
           onClose={() => setEditItem(null)}
           onSaved={() => {
             setEditItem(null)
@@ -171,66 +172,6 @@ function RenameTemplate({ template, onClose, onSaved }: { template: Template; on
           <input autoFocus required pattern=".*\S.*" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
       </Form>
-    </Dialog>
-  )
-}
-
-function ItemDialog({
-  item,
-  initialName,
-  template,
-  categories,
-  onClose,
-  onSaved,
-}: {
-  item: Item | null
-  initialName: string
-  template: Template
-  categories: string[]
-  onClose(): void
-  onSaved(): void
-}) {
-  const [name, setName] = useState(initialName)
-  const [category, setCategory] = useState(item?.category ?? CATEGORIES[0])
-  const [deleting, setDeleting] = useState(false)
-
-  if (item && deleting)
-    return (
-      <ConfirmDialog
-        title="Gegenstand löschen?"
-        text={`„${item.name}“ verschwindet aus allen deinen Vorlagen. Bereits gestartete Packlisten bleiben, wie sie sind.`}
-        action="Aus allen Vorlagen löschen"
-        onClose={onClose}
-        onConfirm={async () => {
-          await backend.deleteItem(item.id)
-          onSaved()
-        }}
-      />
-    )
-  return (
-    <Dialog title={item ? 'Gegenstand bearbeiten' : 'Neuer Gegenstand'} onClose={onClose}>
-      <Form
-        submit={item ? 'Speichern' : 'Hinzufügen'}
-        onSubmit={async () => {
-          const input = { name: name.trim(), category: category.trim() }
-          if (item) await backend.updateItem(item.id, input)
-          else await backend.addItem({ ...input, templateIds: [template.id] })
-          onSaved()
-        }}
-      >
-        <Field
-          label="Gegenstand"
-          hint={item ? 'Gilt für alle Vorlagen, in denen er vorkommt.' : `Kommt in „${template.name}“ und steht für andere Vorlagen bereit.`}
-        >
-          <input autoFocus required pattern=".*\S.*" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <CategoryField value={category} known={categories} onChange={setCategory} />
-      </Form>
-      {item && (
-        <button className="quiet danger" onClick={() => setDeleting(true)}>
-          Gegenstand löschen
-        </button>
-      )}
     </Dialog>
   )
 }

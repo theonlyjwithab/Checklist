@@ -5,6 +5,7 @@ import { Account } from './pages/Account'
 import { Admin } from './pages/Admin'
 import { Auth } from './pages/Auth'
 import { Home } from './pages/Home'
+import { Items } from './pages/Items'
 import { ListPage } from './pages/ListPage'
 import { TemplatePage } from './pages/TemplatePage'
 import { Templates } from './pages/Templates'
@@ -38,7 +39,7 @@ export function App() {
       />
     )
 
-  const tab = page === 'vorlagen' || page === 'vorlage' ? 'vorlagen' : page === 'konto' || page === 'verwaltung' ? page : ''
+  const tab = page === 'vorlagen' || page === 'vorlage' ? 'vorlagen' : page === 'konto' || page === 'verwaltung' ? 'konto' : page === 'gegenstaende' ? page : ''
   return (
     <>
       <nav aria-label="Hauptmenü">
@@ -46,8 +47,8 @@ export function App() {
           {[
             ['', 'Packlisten'],
             ['vorlagen', 'Vorlagen'],
+            ['gegenstaende', 'Gegenstände'],
             ['konto', 'Konto'],
-            ...(user.role === 'admin' ? [['verwaltung', 'Verwaltung']] : []),
           ].map(([path, label]) => (
             <a key={path} href={`#/${path}`} aria-current={tab === path ? 'page' : undefined}>
               {label}
@@ -62,6 +63,8 @@ export function App() {
           <Templates />
         ) : page === 'vorlage' ? (
           <TemplatePage key={id} id={id} />
+        ) : page === 'gegenstaende' ? (
+          <Items />
         ) : page === 'konto' ? (
           <Account user={user} />
         ) : page === 'verwaltung' && user.role === 'admin' ? (

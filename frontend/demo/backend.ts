@@ -143,6 +143,13 @@ function checkUnique(name: string, category: string, except?: string) {
     throw new AppError(`„${name}“ gibt es in ${category} schon.`)
 }
 
+function putInTemplates(itemId: string, templateIds: string[]) {
+  for (const t of catalog().templates) {
+    t.itemIds = t.itemIds.filter((i) => i !== itemId)
+    if (templateIds.includes(t.id) && !t.includesAll) t.itemIds.push(itemId)
+  }
+}
+
 const summary = (l: StoredList): ListSummary => ({
   id: l.id,
   title: l.title,
@@ -217,12 +224,13 @@ export const backend: typeof realBackend = {
       checkUnique(name, category)
       const id = newId()
       catalog().items.push({ id, name, category })
-      for (const t of catalog().templates) if (templateIds.includes(t.id) && !t.includesAll) t.itemIds.push(id)
+      putInTemplates(id, templateIds)
     }),
-  updateItem: (id, { name, category }) =>
+  updateItem: (id, { name, category, templateIds }) =>
     write(() => {
       checkUnique(name, category, id)
       Object.assign(catalog().items.find((i) => i.id === id)!, { name, category })
+      putInTemplates(id, templateIds)
     }),
   deleteItem: (id) =>
     write(() => {

@@ -30,6 +30,17 @@ export function Account({ user }: { user: User }) {
       {(failed || error) && <Notice>{failed ?? error}</Notice>}
       {done && <p role="status" className="lead">{done}</p>}
 
+      {user.role === 'admin' && (
+        <ul className="rows spaced">
+          <li>
+            <a href="#/verwaltung">
+              <span>Verwaltung</span>
+              <small>Einladungen und Konten</small>
+            </a>
+          </li>
+        </ul>
+      )}
+
       <section className="block">
         <h2>Angemeldete Geräte</h2>
         <ul className="people">

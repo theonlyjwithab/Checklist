@@ -57,6 +57,34 @@ def test_edit_templates(eljo):
     assert eljo.post("/api/items", json={"name": "   ", "category": "Bad"}).status_code == 422
 
 
+def test_edit_items_and_their_templates(eljo, mia):
+    def item():
+        return next(i for i in eljo.get("/api/catalog").json()["items"] if i["id"] == item_id)
+
+    work, trip = template(eljo, "Arbeit"), template(eljo, "Afrika")
+    item_id = next(i for i in work["itemIds"] if i in trip["itemIds"])
+    path = f"/api/items/{item_id}"
+
+    assert eljo.put(path, json={"name": "Neu", "category": "Baby"}).status_code == 204
+    assert (item()["name"], item()["category"]) == ("Neu", "Baby")
+    assert item_id in template(eljo, "Arbeit")["itemIds"]
+
+    body = {"name": "Neu", "category": "Baby", "templateIds": [work["id"], template(eljo, "Alles")["id"]]}
+    assert eljo.put(path, json=body).status_code == 204
+    assert item_id in template(eljo, "Arbeit")["itemIds"]
+    assert item_id not in template(eljo, "Afrika")["itemIds"]
+
+    # Eine fremde Vorlage nimmt die ganze Änderung zurück.
+    foreign = {"name": "Anders", "category": "Baby", "templateIds": [template(mia, "Arbeit")["id"]]}
+    assert eljo.put(path, json=foreign).status_code == 404
+    assert item()["name"] == "Neu" and item_id in template(eljo, "Arbeit")["itemIds"]
+
+    list_id = new_list(eljo, "Arbeit")
+    assert eljo.delete(path).status_code == 204
+    assert item_id not in template(eljo, "Arbeit")["itemIds"]
+    assert eljo.get(f"/api/lists/{list_id}").json()["total"] == 48
+
+
 def test_list_combines_templates_without_duplicates(eljo):
     items = eljo.get(f"/api/lists/{new_list(eljo, 'Turnier', 'Fahrradausflug')}").json()["items"]
     names = [i["name"] for i in items]

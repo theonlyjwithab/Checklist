@@ -20,12 +20,23 @@ class NewItem(ItemBody):
     templateIds: list[int] = []
 
 
+class ItemChange(ItemBody):
+    # Ohne Angabe bleiben die Vorlagen, wie sie sind.
+    templateIds: list[int] | None = None
+
+
 class TemplateName(BaseModel):
     name: text(40)
 
 
 class NewTemplate(TemplateName):
     baseId: int | None = None
+
+
+def _put_in_templates(con: sqlite3.Connection, owner_id: int, item_id: int, template_ids: list[int]) -> None:
+    for template_id in set(template_ids):
+        if not catalog.own_template(con, owner_id, template_id)["includes_all"]:
+            con.execute("INSERT INTO template_items VALUES (?, ?)", (template_id, item_id))
 
 
 @router.get("/catalog")
@@ -59,13 +70,11 @@ def get_catalog(me: CurrentUser) -> dict:
 def add_item(body: NewItem, me: CurrentUser) -> None:
     with db.write() as con:
         item_id = catalog.add_item(con, me.id, body.name, body.category)
-        for template_id in set(body.templateIds):
-            if not catalog.own_template(con, me.id, template_id)["includes_all"]:
-                con.execute("INSERT INTO template_items VALUES (?, ?)", (template_id, item_id))
+        _put_in_templates(con, me.id, item_id, body.templateIds)
 
 
 @router.put("/items/{item_id}", status_code=204)
-def update_item(item_id: int, body: ItemBody, me: CurrentUser) -> None:
+def update_item(item_id: int, body: ItemChange, me: CurrentUser) -> None:
     with db.write() as con:
         catalog.own_item(con, me.id, item_id)
         try:
@@ -75,6 +84,9 @@ def update_item(item_id: int, body: ItemBody, me: CurrentUser) -> None:
             )
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"„{body.name}“ gibt es in {body.category} schon.") from None
+        if body.templateIds is not None:
+            con.execute("DELETE FROM template_items WHERE item_id = ?", (item_id,))
+            _put_in_templates(con, me.id, item_id, body.templateIds)
 
 
 @router.delete("/items/{item_id}", status_code=204)
