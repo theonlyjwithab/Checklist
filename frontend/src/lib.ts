@@ -37,8 +37,5 @@ export function itemsOfTemplates(catalog: Catalog, templateIds: string[]): Item[
 export const percent = (packed: number, total: number) =>
   total === 0 ? 0 : Math.floor((packed / total) * 100)
 
-export const sameName = (a: string, b: string) =>
-  a.trim().toLocaleLowerCase('de') === b.trim().toLocaleLowerCase('de')
-
-export const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })
+export const formatDate = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })

@@ -1,0 +1,147 @@
+"""SQLite-Datenbank: eine Datei, private Zeilen tragen die Nummer ihres Kontos."""
+
+import os
+import sqlite3
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    device TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_failures (
+    ip TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS login_failures_ip ON login_failures (ip, at);
+-- Einmal-Links: Einladung (ohne Konto) oder neues Passwort (für ein Konto).
+CREATE TABLE IF NOT EXISTS links (
+    id INTEGER PRIMARY KEY,
+    code_hash TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('invite', 'reset')),
+    note TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS items (
+    id INTEGER PRIMARY KEY,
+    owner_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    UNIQUE (owner_id, category, name_key)
+);
+CREATE TABLE IF NOT EXISTS templates (
+    id INTEGER PRIMARY KEY,
+    owner_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    includes_all INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS templates_owner ON templates (owner_id);
+CREATE TABLE IF NOT EXISTS template_items (
+    template_id INTEGER NOT NULL REFERENCES templates ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+    PRIMARY KEY (template_id, item_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS template_items_item ON template_items (item_id);
+
+CREATE TABLE IF NOT EXISTS lists (
+    id INTEGER PRIMARY KEY,
+    owner_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    template_names TEXT NOT NULL,
+    share_token TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS list_members (
+    list_id INTEGER NOT NULL REFERENCES lists ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    PRIMARY KEY (list_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS list_members_user ON list_members (user_id);
+CREATE TABLE IF NOT EXISTS list_items (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES lists ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    checked INTEGER NOT NULL DEFAULT 0,
+    -- Getrennt von checked: Löscht jemand sein Konto, bleibt der Haken.
+    checked_by INTEGER REFERENCES users ON DELETE SET NULL,
+    UNIQUE (list_id, category, name_key)
+);
+"""
+
+
+def name_key(name: str) -> str:
+    """Schlüssel für den Vergleich ohne Groß- und Kleinschreibung, auch bei Umlauten."""
+    return unicodedata.normalize("NFKC", name).strip().casefold()
+
+
+def _connect() -> sqlite3.Connection:
+    path = Path(os.environ.get("PACKLISTE_DB", "data/packliste.db"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path, timeout=10, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    return con
+
+
+def init() -> None:
+    con = _connect()
+    try:
+        con.execute("PRAGMA journal_mode = WAL")
+        con.executescript(SCHEMA)
+    finally:
+        con.close()
+
+
+@contextmanager
+def read() -> Iterator[sqlite3.Connection]:
+    con = _connect()
+    try:
+        yield con
+    finally:
+        con.close()
+
+
+@contextmanager
+def write() -> Iterator[sqlite3.Connection]:
+    """Eine Transaktion: Bei einem Fehler bleibt nichts Halbes zurück."""
+    con = _connect()
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            yield con
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+        con.execute("COMMIT")
+    finally:
+        con.close()

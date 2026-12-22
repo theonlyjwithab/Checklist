@@ -191,3 +191,37 @@ export function ShareLink({ url, text }: { url: string; text: string }) {
     </div>
   )
 }
+
+/** Neues Passwort mit Wiederholung, weil es sich nicht selbst zurücksetzen lässt. */
+export function PasswordFields({ value, onChange }: { value: string; onChange(v: string): void }) {
+  const [repeat, setRepeat] = useState('')
+  const second = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    second.current?.setCustomValidity(value === repeat ? '' : 'Die Passwörter sind verschieden.')
+  }, [value, repeat])
+  return (
+    <>
+      <Field label="Neues Passwort" hint="Mindestens 12 Zeichen, zum Beispiel ein kurzer Satz.">
+        <input
+          required
+          type="password"
+          minLength={12}
+          maxLength={200}
+          autoComplete="new-password"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </Field>
+      <Field label="Passwort wiederholen">
+        <input
+          ref={second}
+          required
+          type="password"
+          autoComplete="new-password"
+          value={repeat}
+          onChange={(e) => setRepeat(e.target.value)}
+        />
+      </Field>
+    </>
+  )
+}

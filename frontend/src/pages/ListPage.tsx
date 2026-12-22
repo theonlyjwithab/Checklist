@@ -149,7 +149,7 @@ export function ListPage({ id, user }: { id: string; user: User }) {
           action={isOwner ? 'Liste löschen' : 'Liste verlassen'}
           onClose={close}
           onConfirm={async () => {
-            await (isOwner ? backend.deleteList(id) : backend.leaveList(id))
+            await (isOwner ? backend.deleteList(id) : backend.removeMember(id, user.id))
             go('')
           }}
         />

@@ -1,0 +1,27 @@
+name: packliste
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on: [backend]
+    environment:
+      PACKLISTE_HOST: ${PACKLISTE_HOST:-localhost}
+    ports:
+      # Eigener Port, damit nichts mit TrainWise zusammenstößt.
+      - "${PACKLISTE_PORT:-8444}:443"
+    volumes:
+      - caddy:/data
+
+  # Bewusst ohne „ports“: nur über den Webserver erreichbar.
+  backend:
+    build: backend
+    restart: unless-stopped
+    volumes:
+      - daten:/data
+
+volumes:
+  caddy:
+  daten:

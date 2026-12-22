@@ -31,7 +31,7 @@ a { color: inherit; text-decoration: none; }
 main.wrap { padding-block: 1.5rem 4rem; }
 
 nav { background: var(--petrol); color: #fff; padding-top: env(safe-area-inset-top); }
-nav .wrap { display: flex; gap: 1.25rem; }
+nav .wrap { display: flex; gap: 1.25rem; overflow-x: auto; }
 nav a { padding: .875rem 0 .6875rem; font-weight: 500; border-bottom: 3px solid transparent; }
 nav a[aria-current] { border-color: #ff9254; }
 
@@ -139,3 +139,6 @@ dialog::backdrop { background: rgb(8 24 27 / .6); }
   * { transition: none !important; }
 }
 .item > button { margin-right: .5rem; }
+.block { display: grid; gap: .625rem; justify-items: start; margin-bottom: 1.75rem; }
+.block .people { width: 100%; }
+.choice { display: grid; gap: .5rem; justify-items: start; padding-top: 1rem; border-top: 1px solid var(--line); }

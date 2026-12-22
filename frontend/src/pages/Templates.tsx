@@ -40,8 +40,7 @@ function NewTemplate({ catalog, onClose }: { catalog: Catalog; onClose(): void }
       <Form
         submit="Vorlage anlegen"
         onSubmit={async () => {
-          const itemIds = itemsOfTemplates(catalog, [base]).map((i) => i.id)
-          go(`vorlage/${await backend.createTemplate({ name, itemIds })}`)
+          go(`vorlage/${await backend.createTemplate({ name, baseId: base || null })}`)
         }}
       >
         <Field label="Name">

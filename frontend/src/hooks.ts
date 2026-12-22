@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { backend } from './backend'
-import { AppError, type User } from './backend/types'
+import { AppError } from './backend/types'
 
 export function errorText(e: unknown): string {
   if (e instanceof AppError) return e.message
@@ -30,11 +30,7 @@ export const go = (path: string) => {
 export const linkTo = (path: string) => `${location.origin}${location.pathname}#/${path}`
 
 /** undefined, solange noch unbekannt ist, ob jemand angemeldet ist. */
-export function useUser() {
-  const [user, setUser] = useState<User | null>()
-  useEffect(() => backend.onUser(setUser), [])
-  return user
-}
+export const useUser = () => useSyncExternalStore(backend.onUser, backend.user)
 
 /** Lädt Daten; mit live = true auch neu, sobald sich Listen ändern oder die App wieder sichtbar wird. */
 export function useData<T>(load: () => Promise<T>, deps: unknown[], live = false) {

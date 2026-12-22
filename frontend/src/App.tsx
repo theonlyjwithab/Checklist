@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { backend } from './backend'
 import { errorText, go, useRoute, useUser } from './hooks'
 import { Account } from './pages/Account'
+import { Admin } from './pages/Admin'
 import { Auth } from './pages/Auth'
 import { Home } from './pages/Home'
 import { ListPage } from './pages/ListPage'
@@ -13,10 +14,31 @@ export function App() {
   const user = useUser()
   const [page = '', id = ''] = useRoute()
 
-  if (user === undefined) return null
-  if (!user) return <Auth key={page} inviteCode={page === 'registrieren' ? id : undefined} joining={page === 'beitreten'} />
+  const [offline, setOffline] = useState(false)
+  const start = () => {
+    setOffline(false)
+    backend.loadUser().catch(() => setOffline(true))
+  }
+  useEffect(start, [])
 
-  const tab = page === 'vorlagen' || page === 'vorlage' ? 'vorlagen' : page === 'konto' ? 'konto' : ''
+  if (user === undefined)
+    return offline ? (
+      <main className="wrap">
+        <Notice>Der Server ist nicht erreichbar. Bist du im Heimnetz oder per VPN verbunden?</Notice>
+        <button onClick={start}>Noch einmal versuchen</button>
+      </main>
+    ) : null
+  if (user === null)
+    return (
+      <Auth
+        key={page}
+        mode={page === 'registrieren' ? 'signUp' : page === 'passwort' ? 'reset' : 'signIn'}
+        code={id}
+        joining={page === 'beitreten'}
+      />
+    )
+
+  const tab = page === 'vorlagen' || page === 'vorlage' ? 'vorlagen' : page === 'konto' || page === 'verwaltung' ? page : ''
   return (
     <>
       <nav aria-label="Hauptmenü">
@@ -25,6 +47,7 @@ export function App() {
             ['', 'Packlisten'],
             ['vorlagen', 'Vorlagen'],
             ['konto', 'Konto'],
+            ...(user.role === 'admin' ? [['verwaltung', 'Verwaltung']] : []),
           ].map(([path, label]) => (
             <a key={path} href={`#/${path}`} aria-current={tab === path ? 'page' : undefined}>
               {label}
@@ -41,6 +64,8 @@ export function App() {
           <TemplatePage key={id} id={id} />
         ) : page === 'konto' ? (
           <Account user={user} />
+        ) : page === 'verwaltung' && user.role === 'admin' ? (
+          <Admin user={user} />
         ) : page === 'beitreten' ? (
           <Join token={id} />
         ) : (
