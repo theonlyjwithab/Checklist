@@ -19,7 +19,7 @@ export function Items() {
   const query = search.trim().toLocaleLowerCase('de')
   const visible = catalog?.items.filter((i) => i.name.toLocaleLowerCase('de').includes(query)) ?? []
   const details = (item: Item) =>
-    [item.perPerson && 'jeder selbst', usedIn(item)].filter(Boolean).join(' · ')
+    [item.perPerson && 'bringt jeder mit', usedIn(item)].filter(Boolean).join(' · ')
   const usedIn = (item: Item) =>
     catalog?.templates
       .filter((t) => t.itemIds.includes(item.id))

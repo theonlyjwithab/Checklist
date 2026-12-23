@@ -95,7 +95,9 @@ CREATE TABLE IF NOT EXISTS list_items (
     category TEXT NOT NULL,
     name TEXT NOT NULL,
     name_key TEXT NOT NULL,
+    -- Bringt jeder selbst mit, oder eine bestimmte Person, oder (beides leer) irgendwer für alle.
     per_person INTEGER NOT NULL DEFAULT 0,
+    person_id INTEGER REFERENCES users ON DELETE SET NULL,
     -- Der gemeinsame Haken; bei per_person zählen stattdessen die Zeilen in list_checks.
     checked INTEGER NOT NULL DEFAULT 0,
     -- Getrennt von checked: Löscht jemand sein Konto, bleibt der Haken.
@@ -135,10 +137,14 @@ def _upgrade(con: sqlite3.Connection) -> None:
     """Ergänzt Datenbanken aus älteren Fassungen."""
     con.execute("BEGIN IMMEDIATE")
     try:
-        for table in ("items", "list_items"):
-            if any(c["name"] == "per_person" for c in con.execute(f"PRAGMA table_info({table})")):
+        for table, column, definition in (
+            ("items", "per_person", "INTEGER NOT NULL DEFAULT 0"),
+            ("list_items", "per_person", "INTEGER NOT NULL DEFAULT 0"),
+            ("list_items", "person_id", "INTEGER REFERENCES users ON DELETE SET NULL"),
+        ):
+            if any(c["name"] == column for c in con.execute(f"PRAGMA table_info({table})")):
                 continue
-            con.execute(f"ALTER TABLE {table} ADD COLUMN per_person INTEGER NOT NULL DEFAULT 0")
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
             if table == "items":
                 con.executemany(
                     "UPDATE items SET per_person = 1 WHERE category = ? AND name_key = ?",

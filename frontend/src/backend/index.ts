@@ -9,6 +9,7 @@ import {
   type PackList,
   type Session,
   type User,
+  type Who,
 } from './types'
 
 let currentUser: User | null | undefined
@@ -174,9 +175,9 @@ export const backend = {
   deleteList: (id: string) => del(`/lists/${id}`),
   setChecked: (listId: string, itemId: string, checked: boolean) =>
     put(`/lists/${listId}/items/${itemId}`, { checked }),
-  setPerPerson: (listId: string, itemIds: string[], perPerson: boolean) =>
-    put(`/lists/${listId}/per-person`, { itemIds, perPerson }),
-  addListItem: (listId: string, input: Omit<Item, 'id'>) => post(`/lists/${listId}/items`, input),
+  setWho: (listId: string, itemIds: string[], who: Who) => put(`/lists/${listId}/who`, { itemIds, ...who }),
+  addListItem: (listId: string, input: { name: string; category: string } & Who) =>
+    post(`/lists/${listId}/items`, input),
   removeListItem: (listId: string, itemId: string) => del(`/lists/${listId}/items/${itemId}`),
   /** Geheimer Schlüssel für den Teilen-Link. */
   getShareToken: (listId: string) => get<{ token: string }>(`/lists/${listId}/share`).then((r) => r.token),

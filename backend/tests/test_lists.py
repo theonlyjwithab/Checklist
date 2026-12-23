@@ -123,14 +123,14 @@ def test_foreign_lists_look_missing(eljo, mia):
         ("POST", f"{base}/items", {"name": "x", "category": "Bad"}),
         ("PUT", f"{base}/items/{item}", {"checked": True}),
         ("DELETE", f"{base}/items/{item}", None),
-        ("PUT", f"{base}/per-person", {"itemIds": [item], "perPerson": True}),
+        ("PUT", f"{base}/who", {"itemIds": [item], "perPerson": True}),
         ("DELETE", f"{base}/members/1", None),
     ]:
         assert mia.request(method, path, json=body).status_code == 404, (method, path)
     # Ein Gegenstand einer fremden Liste ist auch über die eigene Liste nicht erreichbar.
     own = new_list(mia)
     assert mia.put(f"/api/lists/{own}/items/{item}", json={"checked": True}).status_code == 404
-    mia.put(f"/api/lists/{own}/per-person", json={"itemIds": [item], "perPerson": True})
+    mia.put(f"/api/lists/{own}/who", json={"itemIds": [item], "perPerson": True})
     mia.delete(f"/api/lists/{own}/items/{item}")
     after = eljo.get(base).json()
     assert (after["total"], after["packed"]) == (52, 0)
@@ -192,7 +192,7 @@ def test_marking_keeps_existing_checks(eljo, mia, shared):
     list_id, _ = shared
     base = f"/api/lists/{list_id}"
     item = shared_item(eljo, list_id)["id"]
-    mark = lambda value: mia.put(f"{base}/per-person", json={"itemIds": [item], "perPerson": value})  # noqa: E731
+    mark = lambda value: mia.put(f"{base}/who", json={"itemIds": [item], "perPerson": value})  # noqa: E731
     state = lambda c: find(c.get(base).json(), item)  # noqa: E731
 
     eljo.put(f"{base}/items/{item}", json={"checked": True})
@@ -229,9 +229,35 @@ def test_older_databases_are_upgraded(eljo):
         con.execute("DROP TABLE list_checks")
         con.execute("ALTER TABLE items DROP COLUMN per_person")
         con.execute("ALTER TABLE list_items DROP COLUMN per_person")
+        con.execute("ALTER TABLE list_items DROP COLUMN person_id")
     db.init()
     db.init()
     items = {i["name"]: i["perPerson"] for i in eljo.get("/api/catalog").json()["items"]}
     assert items["Zahnbürste"] and not items["Zelt"]
     # Laufende Listen verhalten sich weiter wie bisher.
     assert not any(i["perPerson"] for i in eljo.get(f"/api/lists/{list_id}").json()["items"])
+
+
+def test_item_for_one_person(eljo, mia, shared):
+    list_id, _ = shared
+    base = f"/api/lists/{list_id}"
+    data = eljo.get(base).json()
+    item = shared_item(eljo, list_id)["id"]
+    person = {m["name"]: m["id"] for m in data["members"]}
+    own = lambda: {m["name"]: (m["ownPacked"], m["ownTotal"]) for m in eljo.get(base).json()["members"]}  # noqa: E731
+    each = own()["Eljo"][1]
+
+    assert eljo.put(f"{base}/who", json={"itemIds": [item], "personId": person["Mia"]}).status_code == 204
+    assert find(mia.get(base).json(), item)["personId"] == person["Mia"]
+    mia.put(f"{base}/items/{item}", json={"checked": True})
+    assert find(eljo.get(base).json(), item)["checked"]
+    assert own() == {"Eljo": (0, each), "Mia": (1, each + 1)}
+
+    assert eljo.put(f"{base}/who", json={"itemIds": [item], "personId": 999}).status_code == 409
+    new = {"name": "Gitarre", "category": "Anderes", "personId": person["Mia"]}
+    assert eljo.post(f"{base}/items", json=new).status_code == 204
+    assert own()["Mia"] == (1, each + 2)
+
+    # Wer nicht mehr mitpackt, bringt auch nichts mehr mit.
+    eljo.delete(f"{base}/members/{person['Mia']}")
+    assert all(i["personId"] is None for i in eljo.get(base).json()["items"])

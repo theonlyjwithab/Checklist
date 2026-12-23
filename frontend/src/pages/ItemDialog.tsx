@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { backend } from '../backend'
 import type { Catalog, Item } from '../backend/types'
 import { CATEGORIES } from '../lib'
-import { CategoryField, Chips, Dialog, Field, Form, WhoBringsField } from '../ui'
+import { CategoryField, Chips, Dialog, Field, Form, Segmented } from '../ui'
 
 /** Gegenstand anlegen (item = null) oder bearbeiten. */
 export function ItemDialog({
@@ -57,11 +57,19 @@ export function ItemDialog({
           known={[...catalog.items.map((i) => i.category), category].filter(Boolean)}
           onChange={setCategory}
         />
-        <WhoBringsField
-          value={perPerson}
-          hint="Zählt auf neuen Packlisten, die du mit anderen teilst."
-          onChange={setPerPerson}
-        />
+        <div className="field">
+          Wer bringt es mit?
+          <Segmented<'any' | 'each'>
+            label="Wer bringt es mit?"
+            options={[
+              ['any', 'Egal wer'],
+              ['each', 'Jeder'],
+            ]}
+            value={perPerson ? 'each' : 'any'}
+            onChange={(v) => setPerPerson(v === 'each')}
+          />
+          <span className="small">Zählt auf neuen Packlisten, die du mit anderen teilst.</span>
+        </div>
         <Chips
           label="In diesen Vorlagen"
           hint="Bereits gestartete Packlisten ändern sich nicht."

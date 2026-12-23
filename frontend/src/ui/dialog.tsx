@@ -76,12 +76,11 @@ export function Dialog({
   )
 }
 
-/** Schließt einen Dialog ohne Formular; weitere Knöpfe stehen davor. */
-export function DialogDone({ children }: { children?: ReactNode }) {
+/** Schließt einen Dialog ohne Formular. */
+export function DialogDone() {
   const close = useContext(CloseDialog)
   return (
     <div className="form-actions">
-      {children}
       <button className="button" onClick={close ?? undefined}>
         Schließen
       </button>

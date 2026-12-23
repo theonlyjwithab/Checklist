@@ -29,15 +29,20 @@ class Checked(BaseModel):
     checked: bool
 
 
-class NewListItem(BaseModel):
+class Who(BaseModel):
+    """Wer etwas mitbringt: jeder selbst, eine bestimmte Person oder (ohne Angabe) irgendwer für alle."""
+
+    perPerson: bool = False
+    personId: int | None = None
+
+
+class NewListItem(Who):
     name: text(80)
     category: text(40)
-    perPerson: bool = False
 
 
-class PerPerson(BaseModel):
+class Assignment(Who):
     itemIds: list[int]
-    perPerson: bool
 
 
 class Join(BaseModel):
@@ -60,20 +65,32 @@ def _member_ids(con: sqlite3.Connection, list_id: int) -> list[int]:
     return [r[0] for r in con.execute("SELECT user_id FROM list_members WHERE list_id = ?", (list_id,))]
 
 
+def _person(con: sqlite3.Connection, list_id: int, who: Who) -> int | None:
+    if who.perPerson or who.personId is None:
+        return None
+    if who.personId not in _member_ids(con, list_id):
+        raise HTTPException(409, "Diese Person packt nicht mehr mit.")
+    return who.personId
+
+
 def _summary(con: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict:
     """„packed“ zählt aus Sicht der Person: Gemeinsames und das, was sie selbst eingepackt hat."""
-    total, own_total, shared_packed = con.execute(
-        """SELECT count(*), coalesce(sum(per_person), 0), coalesce(sum(checked AND NOT per_person), 0)
-           FROM list_items WHERE list_id = ?""",
-        (row["id"],),
+    total, packed = con.execute(
+        """SELECT count(*), coalesce(sum(CASE WHEN i.per_person THEN c.user_id IS NOT NULL ELSE i.checked END), 0)
+           FROM list_items i LEFT JOIN list_checks c ON c.item_id = i.id AND c.user_id = ?
+           WHERE i.list_id = ?""",
+        (user_id, row["id"]),
     ).fetchone()
+    # Zu jeder Person: was jeder selbst mitbringt und was ihr zugeteilt ist.
     members = con.execute(
-        """SELECT u.id, u.name, (SELECT count(*) FROM list_checks c JOIN list_items i ON i.id = c.item_id
-                                 WHERE i.list_id = m.list_id AND i.per_person AND c.user_id = u.id) AS own_packed
-           FROM list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ?""",
+        """SELECT u.id, u.name, count(i.id) AS own_total,
+                  coalesce(sum(CASE WHEN i.per_person THEN c.user_id IS NOT NULL ELSE i.checked END), 0) AS own_packed
+           FROM list_members m JOIN users u ON u.id = m.user_id
+           LEFT JOIN list_items i ON i.list_id = m.list_id AND (i.per_person OR i.person_id = u.id)
+           LEFT JOIN list_checks c ON c.item_id = i.id AND c.user_id = u.id
+           WHERE m.list_id = ? GROUP BY u.id""",
         (row["id"],),
     ).fetchall()
-    packed = shared_packed + next(m["own_packed"] for m in members if m["id"] == user_id)
     return {
         "id": str(row["id"]),
         "title": row["title"],
@@ -81,13 +98,13 @@ def _summary(con: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict:
         "createdAt": row["created_at"],
         "total": total,
         "packed": packed,
-        "ownTotal": own_total,
         "members": sorted(
             (
                 {
                     "id": str(m["id"]),
                     "name": m["name"],
                     "isOwner": m["id"] == row["owner_id"],
+                    "ownTotal": m["own_total"],
                     "ownPacked": m["own_packed"],
                 }
                 for m in members
@@ -169,6 +186,7 @@ def get_list(list_id: int, me: CurrentUser) -> dict:
                 "name": i["name"],
                 "category": i["category"],
                 "perPerson": bool(i["per_person"]),
+                "personId": str(i["person_id"]) if i["person_id"] else None,
             }
             | checks(i)
             for i in items
@@ -208,10 +226,12 @@ def reset_list(list_id: int, me: CurrentUser) -> None:
 def add_list_item(list_id: int, body: NewListItem, me: CurrentUser) -> None:
     with db.write() as con:
         _my_list(con, me.id, list_id)
+        person = _person(con, list_id, body)
         try:
             con.execute(
-                "INSERT INTO list_items (list_id, category, name, name_key, per_person) VALUES (?, ?, ?, ?, ?)",
-                (list_id, body.category, body.name, db.name_key(body.name), body.perPerson),
+                """INSERT INTO list_items (list_id, category, name, name_key, per_person, person_id)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (list_id, body.category, body.name, db.name_key(body.name), body.perPerson, person),
             )
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"„{body.name}“ steht schon auf der Liste.") from None
@@ -239,12 +259,14 @@ def set_checked(list_id: int, item_id: int, body: Checked, me: CurrentUser) -> N
     events.publish(members)
 
 
-@router.put("/{list_id}/per-person", status_code=204)
-def set_per_person(list_id: int, body: PerPerson, me: CurrentUser) -> None:
-    """Legt fest, was jeder selbst mitbringt. Schon gesetzte Haken gehen dabei nicht verloren."""
+@router.put("/{list_id}/who", status_code=204)
+def set_who(list_id: int, body: Assignment, me: CurrentUser) -> None:
+    """Legt fest, wer etwas mitbringt. Schon gesetzte Haken gehen dabei nicht verloren."""
     with db.write() as con:
         _my_list(con, me.id, list_id)
+        person = _person(con, list_id, body)
         for item_id in set(body.itemIds):
+            con.execute("UPDATE list_items SET person_id = ? WHERE id = ? AND list_id = ?", (person, item_id, list_id))
             item = con.execute(
                 "SELECT * FROM list_items WHERE id = ? AND list_id = ? AND per_person <> ?",
                 (item_id, list_id, body.perPerson),
@@ -295,6 +317,7 @@ def remove_member(list_id: int, user_id: int, me: CurrentUser) -> None:
             "DELETE FROM list_checks WHERE user_id = ? AND item_id IN (SELECT id FROM list_items WHERE list_id = ?)",
             (user_id, list_id),
         )
+        con.execute("UPDATE list_items SET person_id = NULL WHERE person_id = ? AND list_id = ?", (user_id, list_id))
         if user_id != me.id:
             # Neuer Link, damit die entfernte Person nicht wieder beitreten kann.
             con.execute("UPDATE lists SET share_token = ? WHERE id = ?", (secrets.token_urlsafe(24), list_id))

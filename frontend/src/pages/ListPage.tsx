@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { backend } from '../backend'
-import type { ListItem, PackList, User } from '../backend/types'
+import type { ListItem, Member, PackList, User, Who } from '../backend/types'
 import { errorText, useData } from '../hooks'
-import { CATEGORIES, countItems, groupByCategory, percent } from '../lib'
+import { CATEGORIES, groupByCategory, percent } from '../lib'
 import { go, goBack, leaveTo, linkTo } from '../navigation'
 import { notify } from '../notice'
 import {
@@ -23,7 +23,6 @@ import {
   Progress,
   Segmented,
   ShareLink,
-  WhoBringsField,
 } from '../ui'
 
 type Open = 'add' | 'share' | 'rename' | 'reset' | 'delete' | null
@@ -33,6 +32,7 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
   const { data: list, setData, error, reload } = useData(() => backend.getList(id), [id], true)
   const [open, setOpen] = useState<Open>(null)
   const [view, setView] = useState<'all' | 'open'>('all')
+  const [assigning, setAssigning] = useState<{ title: string; items: ListItem[] }>()
   const [failed, setFailed] = useState<string>()
 
   if (!list)
@@ -77,6 +77,14 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
       (items) => items.filter((i) => i.id !== item.id),
       () => backend.removeListItem(id, item.id),
     )
+  const assign = (items: ListItem[], who: Who) => {
+    const ids = items.map((i) => i.id)
+    return apply(
+      (all) => all.map((i) => (ids.includes(i.id) ? { ...i, ...who } : i)),
+      () => backend.setWho(id, ids, who),
+    )
+  }
+  const nameOf = (personId: string | null) => list.members.find((m) => m.id === personId)?.name
   const removeMember = (userId: string) => {
     setFailed(undefined)
     backend.removeMember(id, userId).catch((e) => setFailed(errorText(e)))
@@ -99,9 +107,9 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
             <Icon name="user" />
             <span className="list-main">
               <span className="name">{m.id === user.id ? `${m.name} (du)` : m.name}</span>
-              {shared && list.ownTotal > 0 && (
+              {shared && m.ownTotal > 0 && (
                 <span className="muted small">
-                  eigene Sachen · {m.ownPacked} von {list.ownTotal} eingepackt
+                  eigene Sachen · {m.ownPacked} von {m.ownTotal} eingepackt
                 </span>
               )}
             </span>
@@ -112,13 +120,6 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
           </li>
         ))}
       </ul>
-      {editing && (
-        <div className="form-actions">
-          <button className="button" onClick={() => go(`liste/${id}/aufteilen`)}>
-            Wer bringt was mit?
-          </button>
-        </div>
-      )}
     </Card>
   )
 
@@ -156,15 +157,36 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
             </div>
           </Card>
           {members}
-          {total > 0 && <div className="muted">Über den Papierkorb nimmst du Gegenstände von dieser Liste.</div>}
           <div className="columns">
             {groupByCategory(list.items).map(([category, items]) => (
-              <Card key={category} title={category} aside={<span className="tag">{items.length}</span>}>
+              <Card
+                key={category}
+                title={category}
+                aside={
+                  <IconButton
+                    icon="people"
+                    label={`Wer bringt alles aus ${category} mit?`}
+                    onClick={() => setAssigning({ title: `Alles aus „${category}“`, items })}
+                  />
+                }
+              >
                 <ul className="list">
                   {items.map((item) => (
                     <li key={item.id} className="list-row">
-                      <span className="list-main">{item.name}</span>
-                      <AskButton label={`${item.name} entfernen`} question="Entfernen?" onConfirm={() => remove(item)} />
+                      <span className="list-main">
+                        <span>{item.name}</span>
+                        {(item.perPerson || item.personId) && (
+                          <span className="muted small">{item.perPerson ? 'jeder' : nameOf(item.personId)}</span>
+                        )}
+                      </span>
+                      <span className="row-actions">
+                        <IconButton
+                          icon="people"
+                          label={`Wer bringt ${item.name} mit?`}
+                          onClick={() => setAssigning({ title: `„${item.name}“`, items: [item] })}
+                        />
+                        <AskButton label={`${item.name} entfernen`} question="Entfernen?" onConfirm={() => remove(item)} />
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -217,9 +239,9 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
                         <label>
                           <input type="checkbox" checked={item.checked} onChange={() => toggle(item)} />
                           <span>{item.name}</span>
-                          {shared && (item.perPerson || item.checked) && (
+                          {shared && (item.perPerson || item.checked || item.personId) && (
                             <small className={`small${item.checked ? '' : ' muted'}`}>
-                              {item.perPerson ? `jeder · ${item.checkedBy.length}/${people}` : item.checkedBy[0]}
+                              {item.perPerson ? `jeder · ${item.checkedBy.length}/${people}` : item.checked ? item.checkedBy[0] : nameOf(item.personId)}
                             </small>
                           )}
                         </label>
@@ -234,6 +256,18 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
         </>
       )}
 
+      {assigning && (
+        <WhoDialog
+          title={`Wer bringt ${assigning.title} mit?`}
+          members={list.members}
+          items={assigning.items}
+          onChoose={(who) => {
+            setAssigning(undefined)
+            void assign(assigning.items, who)
+          }}
+          onClose={() => setAssigning(undefined)}
+        />
+      )}
       {open === 'add' && <AddItem list={list} onClose={close} />}
       {open === 'share' && <Share list={list} onClose={close} />}
       {open === 'rename' && <Rename list={list} onClose={close} />}
@@ -272,17 +306,65 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
   )
 }
 
+const NOBODY: Who = { perPerson: false, personId: null }
+const sameWho = (a: Who, b: Who) => a.perPerson === b.perPerson && a.personId === b.personId
+
+const whoOptions = (members: Member[]): [string, Who][] => [
+  ['Egal wer', NOBODY],
+  ['Jeder', { perPerson: true, personId: null }],
+  ...members.map((m): [string, Who] => [m.name, { perPerson: false, personId: m.id }]),
+]
+
+/** Kurze Auswahl, gilt sofort. */
+function WhoDialog({
+  title,
+  members,
+  items,
+  onChoose,
+  onClose,
+}: {
+  title: string
+  members: Member[]
+  items: ListItem[]
+  onChoose(who: Who): void
+  onClose(): void
+}) {
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <ul className="list">
+        {whoOptions(members).map(([name, who]) => {
+          const chosen = items.every((i) => sameWho(i, who))
+          return (
+            <li key={who.personId ?? name}>
+              <button className="list-row" aria-pressed={chosen} onClick={() => onChoose(who)}>
+                <span className="list-main">
+                  <span className="name">{name}</span>
+                  {who.perPerson && <span className="muted small">jeder hakt nur für sich ab</span>}
+                  {sameWho(who, NOBODY) && <span className="muted small">einmal für alle</span>}
+                </span>
+                {chosen && <Icon name="check" />}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      <DialogDone />
+    </Dialog>
+  )
+}
+
 function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
   const [name, setName] = useState('')
   const [category, setCategory] = useState(CATEGORIES[0])
-  const [perPerson, setPerPerson] = useState(false)
+  const [who, setWho] = useState(0)
+  const options = whoOptions(list.members)
   return (
     <Dialog guard title="Gegenstand hinzufügen" onClose={onClose}>
       <Form
         submit="Hinzufügen"
         busyText="Fügt hinzu …"
         onSubmit={async () => {
-          await backend.addListItem(list.id, { name: name.trim(), category: category.trim(), perPerson })
+          await backend.addListItem(list.id, { name: name.trim(), category: category.trim(), ...options[who][1] })
           onClose()
           notify(`„${name.trim()}“ hinzugefügt.`)
         }}
@@ -300,11 +382,15 @@ function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
         </Field>
         <CategoryField value={category} known={list.items.map((i) => i.category)} onChange={setCategory} />
         {list.members.length > 1 && (
-          <WhoBringsField
-            value={perPerson}
-            hint="Bei „Jeder selbst“ hakt jeder nur für sich ab."
-            onChange={setPerPerson}
-          />
+          <Field label="Wer bringt es mit?">
+            <select className="input" value={who} onChange={(e) => setWho(Number(e.target.value))}>
+              {options.map(([name], n) => (
+                <option key={n} value={n}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </Field>
         )}
       </Form>
     </Dialog>
@@ -344,11 +430,7 @@ function Share({ list, onClose }: { list: PackList; onClose(): void }) {
   return (
     <Dialog title="Packliste teilen" onClose={onClose}>
       <p>Wer ein Konto hat und diesen Link öffnet, kann die Liste sehen und mit abhaken.</p>
-      <p>
-        {list.ownTotal > 0
-          ? `${countItems(list.ownTotal)} bringt jeder selbst mit, dort hakt jeder nur für sich ab. Der Rest gilt für alle.`
-          : 'Bisher gilt jeder Haken für alle. Du kannst markieren, was jeder selbst mitbringen muss.'}
-      </p>
+      <p>Wer was mitbringt, legst du beim Bearbeiten der Liste am Gegenstand fest.</p>
       {token ? (
         <ShareLink url={linkTo(`beitreten/${token}`)} text={`Packliste „${list.title}“`} />
       ) : error ? (
@@ -356,11 +438,7 @@ function Share({ list, onClose }: { list: PackList; onClose(): void }) {
       ) : (
         <Loading />
       )}
-      <DialogDone>
-        <button className="button" onClick={() => go(`liste/${list.id}/aufteilen`)}>
-          Wer bringt was mit?
-        </button>
-      </DialogDone>
+      <DialogDone />
     </Dialog>
   )
 }

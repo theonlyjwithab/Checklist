@@ -11,7 +11,6 @@ import { Items } from './pages/Items'
 import { ListPage } from './pages/ListPage'
 import { TemplatePage } from './pages/TemplatePage'
 import { Templates } from './pages/Templates'
-import { WhoBringsPage } from './pages/WhoBringsPage'
 import { ErrorState, Icon, Loading } from './ui'
 import type { IconName } from './ui/icons'
 
@@ -101,9 +100,7 @@ export function App({ top }: { top?: ReactNode }) {
           {notice && <div className="banner ok">{notice}</div>}
         </div>
         <div className="page">
-          {page === 'liste' && mode === 'aufteilen' ? (
-            <WhoBringsPage key={id} id={id} />
-          ) : page === 'liste' ? (
+          {page === 'liste' ? (
             <ListPage key={id} id={id} user={user} editing={mode === 'bearbeiten'} />
           ) : page === 'vorlagen' ? (
             <Templates />

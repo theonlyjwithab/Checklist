@@ -32,16 +32,22 @@ export interface Member {
   id: string
   name: string
   isOwner: boolean
-  /** Wie viel die Person von dem eingepackt hat, was jeder selbst mitbringt. */
+  /** Was jeder selbst mitbringt und was dieser Person zugeteilt ist. */
+  ownTotal: number
   ownPacked: number
 }
 
-export interface ListItem {
+/** Wer etwas mitbringt. Ohne Angabe packt es irgendwer für alle ein. */
+export interface Who {
+  /** Jeder hakt nur für sich ab. Sonst gilt ein Haken für alle. */
+  perPerson: boolean
+  personId: string | null
+}
+
+export interface ListItem extends Who {
   id: string
   name: string
   category: string
-  /** Jeder hakt nur für sich ab. Sonst gilt ein Haken für alle. */
-  perPerson: boolean
   /** Aus Sicht der angemeldeten Person. */
   checked: boolean
   /** Namen aller, die den Gegenstand eingepackt haben. */
@@ -56,8 +62,6 @@ export interface ListSummary {
   createdAt: number
   total: number
   packed: number
-  /** Wie viele Gegenstände jeder selbst mitbringt. */
-  ownTotal: number
   members: Member[]
 }
 
