@@ -70,6 +70,13 @@ export const replace = (path: string) => {
 /** Eine Seite zurück; wer direkt über einen Link kam, landet auf der übergeordneten. */
 export const goBack = (parent: string) => (depth > 0 ? history.back() : replace(parent))
 
+/** Verlässt das Bearbeiten von etwas Gelöschtem, ohne dass „Zurück“ dorthin führt. */
+export const leaveTo = (path: string) => {
+  if (depth === 0) return replace(path)
+  addEventListener('hashchange', () => replace(path), { once: true })
+  history.back()
+}
+
 export const linkTo = (path: string) => `${location.origin}${location.pathname}#/${path}`
 
 /** Auf Unterseiten geht Wischen nach rechts zurück. */

@@ -3,7 +3,7 @@ import { backend } from '../backend'
 import type { ListItem, PackList, User } from '../backend/types'
 import { errorText, useData } from '../hooks'
 import { CATEGORIES, countItems, groupByCategory, percent } from '../lib'
-import { go, linkTo, replace } from '../navigation'
+import { go, goBack, leaveTo, linkTo } from '../navigation'
 import { notify } from '../notice'
 import {
   AskButton,
@@ -17,6 +17,7 @@ import {
   Field,
   Form,
   Icon,
+  IconButton,
   Loading,
   PageHeader,
   Progress,
@@ -27,11 +28,11 @@ import {
 
 type Open = 'add' | 'share' | 'rename' | 'reset' | 'delete' | null
 
-export function ListPage({ id, user }: { id: string; user: User }) {
+/** Öffnet sich zum Abhaken; alles andere steht hinter dem Stift. */
+export function ListPage({ id, user, editing }: { id: string; user: User; editing: boolean }) {
   const { data: list, setData, error, reload } = useData(() => backend.getList(id), [id], true)
   const [open, setOpen] = useState<Open>(null)
   const [view, setView] = useState<'all' | 'open'>('all')
-  const [editing, setEditing] = useState(false)
   const [failed, setFailed] = useState<string>()
 
   if (!list)
@@ -81,124 +82,157 @@ export function ListPage({ id, user }: { id: string; user: User }) {
     backend.removeMember(id, userId).catch((e) => setFailed(errorText(e)))
   }
 
-  return (
-    <>
-      <PageHeader title={list.title} back="">
-        <button className="button primary" onClick={() => setOpen('add')}>
-          Hinzufügen
-        </button>
-      </PageHeader>
-      {(failed || error) && <div className="banner warn" role="alert">{failed ?? error}</div>}
-      {done && <div className="banner ok">Alles eingepackt. Gute Reise!</div>}
-
-      <section className="card summary">
-        <div className="summary-line">
-          <div>
-            <span className="hero-number">{percent(packed, total)} %</span>
-            <span className="muted small">
-              {packed} von {total} eingepackt
-            </span>
-          </div>
-          <Segmented<'all' | 'open'>
-            label="Anzeige"
-            options={[
-              ['all', 'Alle'],
-              ['open', 'Offen'],
-            ]}
-            value={view}
-            onChange={setView}
-          />
-        </div>
-        <Progress packed={packed} total={total} />
-      </section>
-
-      {total === 0 && <Empty>Noch nichts auf der Liste. Über „Hinzufügen“ kommt der erste Gegenstand dazu.</Empty>}
-      {view === 'open' && done && <Empty>Nichts mehr offen.</Empty>}
-
-      <div className="columns">
-        {groupByCategory(list.items).map(([category, items]) => {
-          const visible = view === 'open' ? items.filter((i) => !i.checked) : items
-          if (visible.length === 0) return null
-          const left = items.filter((i) => !i.checked).length
-          return (
-            <Card
-              key={category}
-              title={category}
-              aside={<span className={`tag${left ? '' : ' ok'}`}>{left ? `${left} offen` : 'fertig'}</span>}
-            >
-              <ul className="list checks">
-                {visible.map((item) => (
-                  <li key={item.id} className={`check${item.checked ? ' done' : ''}`}>
-                    <label>
-                      <input type="checkbox" checked={item.checked} onChange={() => toggle(item)} />
-                      <span>{item.name}</span>
-                      {shared && (item.perPerson || item.checked) && (
-                        <small className={`small${item.checked ? '' : ' muted'}`}>
-                          {item.perPerson ? `jeder · ${item.checkedBy.length}/${people}` : item.checkedBy[0]}
-                        </small>
-                      )}
-                    </label>
-                    {editing && (
-                      <AskButton label={`${item.name} entfernen`} question="Entfernen?" onConfirm={() => remove(item)} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )
-        })}
-      </div>
-
-      <Card
-        title="Gemeinsam packen"
-        aside={
+  const members = (
+    <Card
+      title="Gemeinsam packen"
+      aside={
+        editing && (
           <button className="button small" onClick={() => setOpen('share')}>
             Teilen
           </button>
-        }
-      >
-        <ul className="list">
-          {list.members.map((m) => (
-            <li key={m.id} className="list-row">
-              <Icon name="user" />
-              <span className="list-main">
-                <span className="name">{m.id === user.id ? `${m.name} (du)` : m.name}</span>
-                {shared && list.ownTotal > 0 && (
-                  <span className="muted small">
-                    eigene Sachen · {m.ownPacked} von {list.ownTotal} eingepackt
-                  </span>
-                )}
-              </span>
-              {m.isOwner && <span className="tag">hat die Liste erstellt</span>}
-              {isOwner && !m.isOwner && (
-                <AskButton label={`${m.name} entfernen`} question="Entfernen?" onConfirm={() => removeMember(m.id)} />
+        )
+      }
+    >
+      <ul className="list">
+        {list.members.map((m) => (
+          <li key={m.id} className="list-row">
+            <Icon name="user" />
+            <span className="list-main">
+              <span className="name">{m.id === user.id ? `${m.name} (du)` : m.name}</span>
+              {shared && list.ownTotal > 0 && (
+                <span className="muted small">
+                  eigene Sachen · {m.ownPacked} von {list.ownTotal} eingepackt
+                </span>
               )}
-            </li>
-          ))}
-        </ul>
+            </span>
+            {m.isOwner && <span className="tag">hat die Liste erstellt</span>}
+            {editing && isOwner && !m.isOwner && (
+              <AskButton label={`${m.name} entfernen`} question="Entfernen?" onConfirm={() => removeMember(m.id)} />
+            )}
+          </li>
+        ))}
+      </ul>
+      {editing && (
         <div className="form-actions">
           <button className="button" onClick={() => go(`liste/${id}/aufteilen`)}>
             Wer bringt was mit?
           </button>
         </div>
-      </Card>
+      )}
+    </Card>
+  )
 
-      <Card title="Diese Liste">
-        <div className="form-actions">
-          <button className="button" onClick={() => setOpen('rename')}>
-            Umbenennen
+  return (
+    <>
+      <PageHeader title={list.title} back={editing ? `liste/${id}` : ''}>
+        {editing ? (
+          <button className="button primary" onClick={() => goBack(`liste/${id}`)}>
+            Fertig
           </button>
-          <button className="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>
-            {editing ? 'Entfernen beenden' : 'Gegenstände entfernen'}
-          </button>
-          <button className="button" onClick={() => setOpen('reset')} disabled={untouched}>
-            Neu beginnen
-          </button>
-          <button className="button danger" onClick={() => setOpen('delete')}>
-            {isOwner ? 'Liste löschen' : 'Liste verlassen'}
-          </button>
-        </div>
-      </Card>
+        ) : (
+          <span className="row-actions">
+            <IconButton icon="edit" label="Packliste bearbeiten" onClick={() => go(`liste/${id}/bearbeiten`)} />
+            <button className="button primary" onClick={() => setOpen('add')}>
+              Hinzufügen
+            </button>
+          </span>
+        )}
+      </PageHeader>
+      {(failed || error) && <div className="banner warn" role="alert">{failed ?? error}</div>}
+
+      {editing ? (
+        <>
+          <Card title="Diese Liste">
+            <div className="form-actions">
+              <button className="button" onClick={() => setOpen('rename')}>
+                Umbenennen
+              </button>
+              <button className="button" onClick={() => setOpen('reset')} disabled={untouched}>
+                Neu beginnen
+              </button>
+              <button className="button danger" onClick={() => setOpen('delete')}>
+                {isOwner ? 'Liste löschen' : 'Liste verlassen'}
+              </button>
+            </div>
+          </Card>
+          {members}
+          {total > 0 && <div className="muted">Über den Papierkorb nimmst du Gegenstände von dieser Liste.</div>}
+          <div className="columns">
+            {groupByCategory(list.items).map(([category, items]) => (
+              <Card key={category} title={category} aside={<span className="tag">{items.length}</span>}>
+                <ul className="list">
+                  {items.map((item) => (
+                    <li key={item.id} className="list-row">
+                      <span className="list-main">{item.name}</span>
+                      <AskButton label={`${item.name} entfernen`} question="Entfernen?" onConfirm={() => remove(item)} />
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          {done && <div className="banner ok">Alles eingepackt. Gute Reise!</div>}
+
+          <section className="card summary">
+            <div className="summary-line">
+              <div>
+                <span className="hero-number">{percent(packed, total)} %</span>
+                <span className="muted small">
+                  {packed} von {total} eingepackt
+                </span>
+              </div>
+              <Segmented<'all' | 'open'>
+                label="Anzeige"
+                options={[
+                  ['all', 'Alle'],
+                  ['open', 'Offen'],
+                ]}
+                value={view}
+                onChange={setView}
+              />
+            </div>
+            <Progress packed={packed} total={total} />
+          </section>
+
+          {total === 0 && <Empty>Noch nichts auf der Liste. Über „Hinzufügen“ kommt der erste Gegenstand dazu.</Empty>}
+          {view === 'open' && done && <Empty>Nichts mehr offen.</Empty>}
+
+          <div className="columns">
+            {groupByCategory(list.items).map(([category, items]) => {
+              const visible = view === 'open' ? items.filter((i) => !i.checked) : items
+              if (visible.length === 0) return null
+              const left = items.filter((i) => !i.checked).length
+              return (
+                <Card
+                  key={category}
+                  title={category}
+                  aside={<span className={`tag${left ? '' : ' ok'}`}>{left ? `${left} offen` : 'fertig'}</span>}
+                >
+                  <ul className="list checks">
+                    {visible.map((item) => (
+                      <li key={item.id} className={`check${item.checked ? ' done' : ''}`}>
+                        <label>
+                          <input type="checkbox" checked={item.checked} onChange={() => toggle(item)} />
+                          <span>{item.name}</span>
+                          {shared && (item.perPerson || item.checked) && (
+                            <small className={`small${item.checked ? '' : ' muted'}`}>
+                              {item.perPerson ? `jeder · ${item.checkedBy.length}/${people}` : item.checkedBy[0]}
+                            </small>
+                          )}
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )
+            })}
+          </div>
+          {shared && members}
+        </>
+      )}
 
       {open === 'add' && <AddItem list={list} onClose={close} />}
       {open === 'share' && <Share list={list} onClose={close} />}
@@ -229,7 +263,7 @@ export function ListPage({ id, user }: { id: string; user: User }) {
           onClose={close}
           onConfirm={async () => {
             await (isOwner ? backend.deleteList(id) : backend.removeMember(id, user.id))
-            replace('')
+            leaveTo('')
             notify(isOwner ? 'Packliste gelöscht.' : 'Packliste verlassen.')
           }}
         />

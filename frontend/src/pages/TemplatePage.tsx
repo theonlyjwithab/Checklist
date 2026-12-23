@@ -3,7 +3,7 @@ import { backend } from '../backend'
 import type { Item, Template } from '../backend/types'
 import { errorText, useData } from '../hooks'
 import { countItems, groupByCategory } from '../lib'
-import { go, replace } from '../navigation'
+import { go, leaveTo, replace } from '../navigation'
 import { notify } from '../notice'
 import { Card, ConfirmDialog, Dialog, Empty, ErrorState, Field, Form, Loading, PageHeader } from '../ui'
 import { ItemDialog } from './ItemDialog'
@@ -26,7 +26,8 @@ export function TemplatePage({ id, editing }: { id: string; editing: boolean }) 
 
   const included = new Set(template.includesAll ? catalog.items.map((i) => i.id) : template.itemIds)
   const query = search.trim().toLocaleLowerCase('de')
-  const visible = editing
+  const picking = editing && !template.includesAll
+  const visible = picking
     ? catalog.items.filter((i) => i.name.toLocaleLowerCase('de').includes(query))
     : catalog.items.filter((i) => included.has(i.id))
   const close = () => setOpen(null)
@@ -64,11 +65,9 @@ export function TemplatePage({ id, editing }: { id: string; editing: boolean }) 
             Fertig
           </button>
         ) : (
-          !template.includesAll && (
-            <button className="button primary" onClick={() => go(`vorlage/${id}/bearbeiten`)}>
-              Bearbeiten
-            </button>
-          )
+          <button className="button primary" onClick={() => go(`vorlage/${id}/bearbeiten`)}>
+            Bearbeiten
+          </button>
         )}
       </PageHeader>
       {(failed || error) && <div className="banner warn" role="alert">{failed ?? error}</div>}
@@ -79,6 +78,18 @@ export function TemplatePage({ id, editing }: { id: string; editing: boolean }) 
       </div>
 
       {editing && (
+        <Card title="Diese Vorlage">
+          <div className="form-actions">
+            <button className="button" onClick={() => setOpen('rename')}>
+              Umbenennen
+            </button>
+            <button className="button danger" onClick={() => setOpen('delete')}>
+              Vorlage löschen
+            </button>
+          </div>
+        </Card>
+      )}
+      {picking && (
         <section className="card form">
           <Field label="Suchen">
             <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -92,7 +103,7 @@ export function TemplatePage({ id, editing }: { id: string; editing: boolean }) 
       )}
       {visible.length === 0 && (
         <Empty>
-          {editing
+          {picking
             ? `Kein Gegenstand passt zu „${search.trim()}“. Über „Gegenstand anlegen“ kommt er dazu.`
             : 'Noch nichts in dieser Vorlage. Über „Bearbeiten“ wählst du, was hineingehört.'}
         </Empty>
@@ -105,13 +116,13 @@ export function TemplatePage({ id, editing }: { id: string; editing: boolean }) 
             title={category}
             aside={
               <span className="tag">
-                {editing ? `${items.filter((i) => included.has(i.id)).length} von ${items.length}` : items.length}
+                {picking ? `${items.filter((i) => included.has(i.id)).length} von ${items.length}` : items.length}
               </span>
             }
           >
-            <ul className={`list${editing ? ' checks' : ''}`}>
+            <ul className={`list${picking ? ' checks' : ''}`}>
               {items.map((item) =>
-                editing ? (
+                picking ? (
                   <li key={item.id} className="check pick">
                     <label>
                       <input type="checkbox" checked={included.has(item.id)} onChange={() => toggle(item)} />
@@ -128,17 +139,6 @@ export function TemplatePage({ id, editing }: { id: string; editing: boolean }) 
           </Card>
         ))}
       </div>
-
-      <Card title="Diese Vorlage">
-        <div className="form-actions">
-          <button className="button" onClick={() => setOpen('rename')}>
-            Umbenennen
-          </button>
-          <button className="button danger" onClick={() => setOpen('delete')}>
-            Vorlage löschen
-          </button>
-        </div>
-      </Card>
 
       {open === 'item' && (
         <ItemDialog
@@ -163,7 +163,7 @@ export function TemplatePage({ id, editing }: { id: string; editing: boolean }) 
           onClose={close}
           onConfirm={async () => {
             await backend.deleteTemplate(id)
-            replace('vorlagen')
+            leaveTo('vorlagen')
             notify('Vorlage gelöscht.')
           }}
         />

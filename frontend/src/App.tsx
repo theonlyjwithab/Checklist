@@ -104,7 +104,7 @@ export function App({ top }: { top?: ReactNode }) {
           {page === 'liste' && mode === 'aufteilen' ? (
             <WhoBringsPage key={id} id={id} />
           ) : page === 'liste' ? (
-            <ListPage key={id} id={id} user={user} />
+            <ListPage key={id} id={id} user={user} editing={mode === 'bearbeiten'} />
           ) : page === 'vorlagen' ? (
             <Templates />
           ) : page === 'vorlage' ? (
