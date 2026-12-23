@@ -1,30 +1,49 @@
 import { useState } from 'react'
 import { backend } from '../backend'
 import type { ListItem, PackList, User } from '../backend/types'
-import { errorText, go, linkTo, useData } from '../hooks'
+import { errorText, useData } from '../hooks'
 import { CATEGORIES, groupByCategory, percent } from '../lib'
-import { CategoryField, ConfirmDialog, Dialog, Field, Form, Notice, Progress, ShareLink } from '../ui'
+import { linkTo, replace } from '../navigation'
+import { notify } from '../notice'
+import {
+  AskButton,
+  Card,
+  CategoryField,
+  ConfirmDialog,
+  Dialog,
+  DialogDone,
+  Empty,
+  ErrorState,
+  Field,
+  Form,
+  Icon,
+  Loading,
+  PageHeader,
+  Progress,
+  Segmented,
+  ShareLink,
+} from '../ui'
 
 type Open = 'add' | 'share' | 'rename' | 'reset' | 'delete' | null
 
 export function ListPage({ id, user }: { id: string; user: User }) {
   const { data: list, setData, error, reload } = useData(() => backend.getList(id), [id], true)
   const [open, setOpen] = useState<Open>(null)
-  const [onlyOpen, setOnlyOpen] = useState(false)
+  const [view, setView] = useState<'all' | 'open'>('all')
   const [editing, setEditing] = useState(false)
   const [failed, setFailed] = useState<string>()
 
-  if (error && !list)
+  if (!list)
     return (
       <>
-        <Notice>{error}</Notice>
-        <button onClick={() => go('')}>Zu meinen Packlisten</button>
+        <PageHeader title="Packliste" back="" />
+        {error ? <ErrorState>{error}</ErrorState> : <Loading />}
       </>
     )
-  if (!list) return null
 
   const packed = list.items.filter((i) => i.checked).length
   const total = list.items.length
+  const done = total > 0 && packed === total
   const isOwner = list.members.some((m) => m.isOwner && m.id === user.id)
   const shared = list.members.length > 1
   const close = () => setOpen(null)
@@ -43,8 +62,7 @@ export function ListPage({ id, user }: { id: string; user: User }) {
 
   const toggle = (item: ListItem) =>
     apply(
-      (items) =>
-        items.map((i) => (i.id === item.id ? { ...i, checked: !item.checked, checkedBy: user.name } : i)),
+      (items) => items.map((i) => (i.id === item.id ? { ...i, checked: !item.checked, checkedBy: user.name } : i)),
       () => backend.setChecked(id, item.id, !item.checked),
     )
   const remove = (item: ListItem) =>
@@ -52,89 +70,129 @@ export function ListPage({ id, user }: { id: string; user: User }) {
       (items) => items.filter((i) => i.id !== item.id),
       () => backend.removeListItem(id, item.id),
     )
+  const removeMember = (userId: string) => {
+    setFailed(undefined)
+    backend.removeMember(id, userId).catch((e) => setFailed(errorText(e)))
+  }
 
   return (
     <>
-      <header className="page-head">
-        <h1>{list.title}</h1>
-        <button onClick={() => setOpen('share')}>{shared ? `Geteilt (${list.members.length})` : 'Teilen'}</button>
-      </header>
+      <PageHeader title={list.title} back="">
+        <button className="button primary" onClick={() => setOpen('add')}>
+          Hinzufügen
+        </button>
+      </PageHeader>
+      {(failed || error) && <div className="banner warn" role="alert">{failed ?? error}</div>}
+      {done && <div className="banner ok">Alles eingepackt. Gute Reise!</div>}
 
-      <div className="status">
-        <div className="status-line">
-          <strong>{percent(packed, total)} %</strong>
-          <span>
-            {packed} von {total} eingepackt
-          </span>
-          <label className="switch">
-            <input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} />
-            Nur Offenes
-          </label>
+      <section className="card summary">
+        <div className="summary-line">
+          <div>
+            <span className="hero-number">{percent(packed, total)} %</span>
+            <span className="muted small">
+              {packed} von {total} eingepackt
+            </span>
+          </div>
+          <Segmented<'all' | 'open'>
+            label="Anzeige"
+            options={[
+              ['all', 'Alle'],
+              ['open', 'Offen'],
+            ]}
+            value={view}
+            onChange={setView}
+          />
         </div>
         <Progress packed={packed} total={total} />
-      </div>
+      </section>
 
-      {(failed || error) && <Notice>{failed ?? error}</Notice>}
-      {total > 0 && packed === total && <p className="finished">Alles eingepackt. Gute Reise!</p>}
-      {total === 0 && <p className="empty">Die Liste ist leer. Füge den ersten Gegenstand hinzu.</p>}
+      {total === 0 && <Empty>Noch nichts auf der Liste. Über „Hinzufügen“ kommt der erste Gegenstand dazu.</Empty>}
+      {view === 'open' && done && <Empty>Nichts mehr offen.</Empty>}
 
-      <div className="categories">
+      <div className="columns">
         {groupByCategory(list.items).map(([category, items]) => {
-          const visible = onlyOpen ? items.filter((i) => !i.checked) : items
+          const visible = view === 'open' ? items.filter((i) => !i.checked) : items
           if (visible.length === 0) return null
           const left = items.filter((i) => !i.checked).length
           return (
-            <section key={category}>
-              <h2>
-                {category} <span>{left === 0 ? 'fertig' : `${left} offen`}</span>
-              </h2>
-              <ul>
+            <Card
+              key={category}
+              title={category}
+              aside={<span className={`tag${left ? '' : ' ok'}`}>{left ? `${left} offen` : 'fertig'}</span>}
+            >
+              <ul className="list checks">
                 {visible.map((item) => (
-                  <li key={item.id} className="item">
+                  <li key={item.id} className={`check${item.checked ? ' done' : ''}`}>
                     <label>
                       <input type="checkbox" checked={item.checked} onChange={() => toggle(item)} />
                       <span>{item.name}</span>
-                      {shared && item.checked && item.checkedBy && <small>{item.checkedBy}</small>}
+                      {shared && item.checked && item.checkedBy && <small className="small">{item.checkedBy}</small>}
                     </label>
                     {editing && (
-                      <button className="quiet" aria-label={`${item.name} entfernen`} onClick={() => remove(item)}>
-                        Entfernen
-                      </button>
+                      <AskButton label={`${item.name} entfernen`} question="Entfernen?" onConfirm={() => remove(item)} />
                     )}
                   </li>
                 ))}
               </ul>
-            </section>
+            </Card>
           )
         })}
       </div>
 
-      <div className="actions">
-        <button className="primary" onClick={() => setOpen('add')}>
-          Gegenstand hinzufügen
-        </button>
-        <button onClick={() => setEditing(!editing)}>{editing ? 'Fertig' : 'Gegenstände entfernen'}</button>
-        <button onClick={() => setOpen('rename')}>Umbenennen</button>
-        <button onClick={() => setOpen('reset')} disabled={packed === 0}>
-          Alle Haken entfernen
-        </button>
-        <button className="danger" onClick={() => setOpen('delete')}>
-          {isOwner ? 'Liste löschen' : 'Liste verlassen'}
-        </button>
-      </div>
+      <Card
+        title="Gemeinsam packen"
+        aside={
+          <button className="button small" onClick={() => setOpen('share')}>
+            Teilen
+          </button>
+        }
+      >
+        <ul className="list">
+          {list.members.map((m) => (
+            <li key={m.id} className="list-row">
+              <Icon name="user" />
+              <span className="list-main">
+                <span className="name">{m.id === user.id ? `${m.name} (du)` : m.name}</span>
+              </span>
+              {m.isOwner && <span className="tag">hat die Liste erstellt</span>}
+              {isOwner && !m.isOwner && (
+                <AskButton label={`${m.name} entfernen`} question="Entfernen?" onConfirm={() => removeMember(m.id)} />
+              )}
+            </li>
+          ))}
+        </ul>
+      </Card>
+
+      <Card title="Diese Liste">
+        <div className="form-actions">
+          <button className="button" onClick={() => setOpen('rename')}>
+            Umbenennen
+          </button>
+          <button className="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>
+            {editing ? 'Entfernen beenden' : 'Gegenstände entfernen'}
+          </button>
+          <button className="button" onClick={() => setOpen('reset')} disabled={packed === 0}>
+            Neu beginnen
+          </button>
+          <button className="button danger" onClick={() => setOpen('delete')}>
+            {isOwner ? 'Liste löschen' : 'Liste verlassen'}
+          </button>
+        </div>
+      </Card>
 
       {open === 'add' && <AddItem list={list} onClose={close} />}
-      {open === 'share' && <Share list={list} isOwner={isOwner} onClose={close} />}
+      {open === 'share' && <Share list={list} onClose={close} />}
       {open === 'rename' && <Rename list={list} onClose={close} />}
       {open === 'reset' && (
         <ConfirmDialog
-          title="Alle Haken entfernen?"
-          text={`Die Liste startet wieder bei 0 %${shared ? ', für alle, mit denen du sie teilst' : ''}.`}
+          title="Neu beginnen?"
+          text={`Alle Haken werden entfernt${shared ? ', auch die der anderen' : ''}. Die Gegenstände bleiben.`}
           action="Haken entfernen"
           onClose={close}
           onConfirm={async () => {
             await backend.resetList(id)
             close()
+            notify('Haken entfernt.')
           }}
         />
       )}
@@ -147,10 +205,12 @@ export function ListPage({ id, user }: { id: string; user: User }) {
               : 'Du brauchst danach wieder einen Link, um sie zu öffnen.'
           }
           action={isOwner ? 'Liste löschen' : 'Liste verlassen'}
+          busyText={isOwner ? 'Löscht …' : 'Verlässt …'}
           onClose={close}
           onConfirm={async () => {
             await (isOwner ? backend.deleteList(id) : backend.removeMember(id, user.id))
-            go('')
+            replace('')
+            notify(isOwner ? 'Packliste gelöscht.' : 'Packliste verlassen.')
           }}
         />
       )}
@@ -162,16 +222,26 @@ function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
   const [name, setName] = useState('')
   const [category, setCategory] = useState(CATEGORIES[0])
   return (
-    <Dialog title="Gegenstand hinzufügen" onClose={onClose}>
+    <Dialog guard title="Gegenstand hinzufügen" onClose={onClose}>
       <Form
         submit="Hinzufügen"
+        busyText="Fügt hinzu …"
         onSubmit={async () => {
           await backend.addListItem(list.id, { name: name.trim(), category: category.trim() })
           onClose()
+          notify(`„${name.trim()}“ hinzugefügt.`)
         }}
       >
         <Field label="Gegenstand" hint="Kommt nur auf diese Liste, nicht in die Vorlage.">
-          <input autoFocus required pattern=".*\S.*" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            className="input"
+            autoFocus
+            required
+            pattern=".*\S.*"
+            maxLength={80}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
         </Field>
         <CategoryField value={category} known={list.items.map((i) => i.category)} onChange={setCategory} />
       </Form>
@@ -182,50 +252,44 @@ function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
 function Rename({ list, onClose }: { list: PackList; onClose(): void }) {
   const [title, setTitle] = useState(list.title)
   return (
-    <Dialog title="Umbenennen" onClose={onClose}>
+    <Dialog guard title="Umbenennen" onClose={onClose}>
       <Form
         submit="Speichern"
         onSubmit={async () => {
           await backend.renameList(list.id, title)
           onClose()
+          notify('Gespeichert.')
         }}
       >
         <Field label="Anlass">
-          <input autoFocus required pattern=".*\S.*" maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input
+            className="input"
+            autoFocus
+            required
+            pattern=".*\S.*"
+            maxLength={80}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
         </Field>
       </Form>
     </Dialog>
   )
 }
 
-function Share({ list, isOwner, onClose }: { list: PackList; isOwner: boolean; onClose(): void }) {
-  // Neu laden, wenn sich die Mitglieder ändern: Beim Entfernen wird der Link ersetzt.
-  const { data: token, error } = useData(() => backend.getShareToken(list.id), [list.id, list.members.length])
-  const [failed, setFailed] = useState<string>()
+function Share({ list, onClose }: { list: PackList; onClose(): void }) {
+  const { data: token, error } = useData(() => backend.getShareToken(list.id), [list.id])
   return (
-    <Dialog title="Gemeinsam packen" onClose={onClose}>
+    <Dialog title="Packliste teilen" onClose={onClose}>
       <p>Wer ein Konto hat und diesen Link öffnet, kann die Liste sehen und mit abhaken.</p>
-      {token && <ShareLink url={linkTo(`beitreten/${token}`)} text={`Packliste „${list.title}“`} />}
-      <ul className="people">
-        {list.members.map((m) => (
-          <li key={m.id}>
-            <span>{m.name}</span>
-            {m.isOwner ? (
-              <small>hat die Liste erstellt</small>
-            ) : (
-              isOwner && (
-                <button
-                  className="quiet"
-                  onClick={() => backend.removeMember(list.id, m.id).catch((e) => setFailed(errorText(e)))}
-                >
-                  Entfernen
-                </button>
-              )
-            )}
-          </li>
-        ))}
-      </ul>
-      {(failed || error) && <Notice>{failed ?? error}</Notice>}
+      {token ? (
+        <ShareLink url={linkTo(`beitreten/${token}`)} text={`Packliste „${list.title}“`} />
+      ) : error ? (
+        <ErrorState>{error}</ErrorState>
+      ) : (
+        <Loading />
+      )}
+      <DialogDone />
     </Dialog>
   )
 }

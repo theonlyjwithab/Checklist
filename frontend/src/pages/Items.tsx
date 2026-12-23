@@ -3,83 +3,99 @@ import { backend } from '../backend'
 import type { Item } from '../backend/types'
 import { useData } from '../hooks'
 import { groupByCategory } from '../lib'
-import { Notice } from '../ui'
+import { notify } from '../notice'
+import { Card, ConfirmDialog, Empty, ErrorState, Field, IconButton, Loading, PageHeader } from '../ui'
 import { ItemDialog } from './ItemDialog'
 
 /** Der ganze Bestand an Gegenständen, unabhängig von einzelnen Vorlagen. */
 export function Items() {
   const { data: catalog, error, reload } = useData(() => backend.getCatalog(), [])
   const [search, setSearch] = useState('')
-  const [open, setOpen] = useState<Item | 'new' | null>(null)
+  const [editing, setEditing] = useState<Item | 'new' | null>(null)
+  const [deleting, setDeleting] = useState<Item | null>(null)
   // Beim Anlegen mehrerer Gegenstände bleibt die zuletzt gewählte Kategorie stehen.
   const [lastCategory, setLastCategory] = useState<string>()
 
   const query = search.trim().toLocaleLowerCase('de')
   const visible = catalog?.items.filter((i) => i.name.toLocaleLowerCase('de').includes(query)) ?? []
-  const uses = new Map<string, number>()
-  for (const t of catalog?.templates ?? []) for (const id of t.itemIds) uses.set(id, (uses.get(id) ?? 0) + 1)
-
-  const all = catalog?.templates.find((t) => t.includesAll)
-  const none = all ? `nur in ${all.name}` : 'in keiner Vorlage'
+  const usedIn = (item: Item) =>
+    catalog?.templates
+      .filter((t) => t.itemIds.includes(item.id))
+      .map((t) => t.name)
+      .join(' · ') || 'in keiner eigenen Vorlage'
 
   return (
     <>
-      <header className="page-head">
-        <h1>Gegenstände</h1>
-        <button className="primary" disabled={!catalog} onClick={() => setOpen('new')}>
-          Neuer Gegenstand
+      <PageHeader title="Gegenstände">
+        <button className="button primary" disabled={!catalog} onClick={() => setEditing('new')}>
+          Anlegen
         </button>
-      </header>
-      {error && <Notice>{error}</Notice>}
-      <div className="status">
-        <input
-          type="search"
-          placeholder={catalog ? `${catalog.items.length} Gegenstände durchsuchen` : 'Suchen'}
-          aria-label="Gegenstand suchen"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </div>
-      {catalog && visible.length === 0 && (
-        <p className="empty">
-          {query ? `Kein Gegenstand passt zu „${search.trim()}“. Über „Neuer Gegenstand“ legst du ihn an.` : 'Noch keine Gegenstände.'}
-        </p>
+      </PageHeader>
+      {!catalog && (error ? <ErrorState>{error}</ErrorState> : <Loading />)}
+      {catalog && (
+        <section className="card">
+          <Field label={`In ${catalog.items.length} Gegenständen suchen`}>
+            <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </Field>
+        </section>
       )}
-      <div className="categories">
+      {catalog && visible.length === 0 && (
+        <Empty>
+          {query
+            ? `Kein Gegenstand passt zu „${search.trim()}“. Über „Anlegen“ kommt er dazu.`
+            : 'Noch keine Gegenstände. Lege den ersten an und wähle seine Vorlagen.'}
+        </Empty>
+      )}
+      <div className="columns">
         {groupByCategory(visible).map(([category, items]) => (
-          <section key={category}>
-            <h2>
-              {category} <span>{items.length}</span>
-            </h2>
-            <ul>
-              {items.map((item) => {
-                const count = uses.get(item.id) ?? 0
-                return (
-                  <li key={item.id} className="item">
-                    <button className="edit" aria-label={`${item.name} bearbeiten`} onClick={() => setOpen(item)}>
-                      <span>{item.name}</span>
-                      <small>{count === 0 ? none : count === 1 ? '1 Vorlage' : `${count} Vorlagen`}</small>
-                    </button>
-                  </li>
-                )
-              })}
+          <Card key={category} title={category} aside={<span className="tag">{items.length}</span>}>
+            <ul className="list">
+              {items.map((item) => (
+                <li key={item.id} className="list-row">
+                  <span className="list-main">
+                    <span className="name">{item.name}</span>
+                    <span className="muted small">{usedIn(item)}</span>
+                  </span>
+                  <span className="row-actions">
+                    <IconButton icon="edit" label={`${item.name} bearbeiten`} onClick={() => setEditing(item)} />
+                    <IconButton danger icon="trash" label={`${item.name} löschen`} onClick={() => setDeleting(item)} />
+                  </span>
+                </li>
+              ))}
             </ul>
-          </section>
+          </Card>
         ))}
       </div>
-      {open && catalog && (
+
+      {editing && catalog && (
         <ItemDialog
-          item={open === 'new' ? null : open}
+          item={editing === 'new' ? null : editing}
           initialName={search.trim()}
           initialCategory={lastCategory}
           catalog={catalog}
-          onClose={() => setOpen(null)}
+          onClose={() => setEditing(null)}
           onSaved={(category) => {
-            if (open === 'new') {
+            if (editing === 'new') {
               setLastCategory(category)
               setSearch('')
             }
-            setOpen(null)
+            setEditing(null)
+            notify(editing === 'new' ? 'Gegenstand angelegt.' : 'Gespeichert.')
+            void reload()
+          }}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title="Gegenstand löschen?"
+          text={`„${deleting.name}“ verschwindet aus allen deinen Vorlagen. Bereits gestartete Packlisten bleiben, wie sie sind.`}
+          action="Gegenstand löschen"
+          busyText="Löscht …"
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            await backend.deleteItem(deleting.id)
+            setDeleting(null)
+            notify(`„${deleting.name}“ gelöscht.`)
             void reload()
           }}
         />

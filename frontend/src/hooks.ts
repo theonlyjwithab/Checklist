@@ -8,29 +8,9 @@ export function errorText(e: unknown): string {
   return 'Das hat nicht geklappt. Prüfe deine Verbindung und versuche es noch einmal.'
 }
 
-/** Aktuelle Route aus dem Hash, z. B. ['liste', '123'] für #/liste/123. */
-export function useRoute(): string[] {
-  const read = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent)
-  const [route, setRoute] = useState(read)
-  useEffect(() => {
-    const listener = () => {
-      setRoute(read())
-      scrollTo(0, 0)
-    }
-    addEventListener('hashchange', listener)
-    return () => removeEventListener('hashchange', listener)
-  }, [])
-  return route
-}
-
-export const go = (path: string) => {
-  location.hash = `#/${path}`
-}
-
-export const linkTo = (path: string) => `${location.origin}${location.pathname}#/${path}`
-
 /** undefined, solange noch unbekannt ist, ob jemand angemeldet ist. */
 export const useUser = () => useSyncExternalStore(backend.onUser, backend.user)
+export const useConnected = () => useSyncExternalStore(backend.onConnection, backend.connected)
 
 /** Lädt Daten; mit live = true auch neu, sobald sich Listen ändern oder die App wieder sichtbar wird. */
 export function useData<T>(load: () => Promise<T>, deps: unknown[], live = false) {
@@ -41,6 +21,8 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[], live = false
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const reload = useCallback(async () => {
     const run = ++latest.current
+    const root = document.documentElement
+    const slow = setTimeout(() => root.toggleAttribute('data-stale', true), 400)
     try {
       const result = await load()
       // Eine langsamere ältere Antwort darf eine neuere nicht überschreiben.
@@ -50,6 +32,9 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[], live = false
       }
     } catch (e) {
       if (run === latest.current) setError(errorText(e))
+    } finally {
+      clearTimeout(slow)
+      if (run === latest.current) root.removeAttribute('data-stale')
     }
   }, deps)
 

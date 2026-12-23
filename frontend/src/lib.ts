@@ -37,5 +37,11 @@ export function itemsOfTemplates(catalog: Catalog, templateIds: string[]): Item[
 export const percent = (packed: number, total: number) =>
   total === 0 ? 0 : Math.floor((packed / total) * 100)
 
-export const formatDate = (seconds: number) =>
-  new Date(seconds * 1000).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })
+/** Zum Beispiel „Mi., 23.12.“, mit Jahr nur, wenn es nicht das laufende ist. */
+export function formatDate(seconds: number): string {
+  const date = new Date(seconds * 1000)
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+  return date.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', year })
+}
+
+export const countItems = (n: number) => (n === 1 ? '1 Gegenstand' : `${n} Gegenstände`)

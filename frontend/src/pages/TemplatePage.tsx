@@ -1,34 +1,40 @@
 import { useState } from 'react'
 import { backend } from '../backend'
 import type { Item, Template } from '../backend/types'
-import { errorText, go, useData } from '../hooks'
-import { groupByCategory } from '../lib'
-import { ConfirmDialog, Dialog, Field, Form, Notice } from '../ui'
+import { errorText, useData } from '../hooks'
+import { countItems, groupByCategory } from '../lib'
+import { go, replace } from '../navigation'
+import { notify } from '../notice'
+import { Card, ConfirmDialog, Dialog, Empty, ErrorState, Field, Form, Loading, PageHeader } from '../ui'
 import { ItemDialog } from './ItemDialog'
 
-export function TemplatePage({ id }: { id: string }) {
+/** Öffnet sich zum Lesen; geändert wird erst nach „Bearbeiten“. */
+export function TemplatePage({ id, editing }: { id: string; editing: boolean }) {
   const { data: catalog, setData, error, reload } = useData(() => backend.getCatalog(), [])
   const [search, setSearch] = useState('')
-  const [onlyIncluded, setOnlyIncluded] = useState(false)
-  const [editItem, setEditItem] = useState<Item | 'new' | null>(null)
-  const [open, setOpen] = useState<'rename' | 'delete' | null>(null)
+  const [open, setOpen] = useState<'item' | 'rename' | 'delete' | null>(null)
   const [failed, setFailed] = useState<string>()
 
-  if (!catalog) return error ? <Notice>{error}</Notice> : null
-  const template = catalog.templates.find((t) => t.id === id)
-  if (!template)
+  const template = catalog?.templates.find((t) => t.id === id)
+  if (!catalog || !template)
     return (
       <>
-        <Notice>Diese Vorlage gibt es nicht mehr.</Notice>
-        <button onClick={() => go('vorlagen')}>Zu den Vorlagen</button>
+        <PageHeader title="Vorlage" back="vorlagen" />
+        {catalog || error ? <ErrorState>{error ?? 'Diese Vorlage gibt es nicht mehr.'}</ErrorState> : <Loading />}
       </>
     )
 
   const included = new Set(template.includesAll ? catalog.items.map((i) => i.id) : template.itemIds)
   const query = search.trim().toLocaleLowerCase('de')
-  const visible = catalog.items.filter(
-    (i) => (!onlyIncluded || included.has(i.id)) && i.name.toLocaleLowerCase('de').includes(query),
-  )
+  const visible = editing
+    ? catalog.items.filter((i) => i.name.toLocaleLowerCase('de').includes(query))
+    : catalog.items.filter((i) => included.has(i.id))
+  const close = () => setOpen(null)
+  const saved = () => {
+    close()
+    notify('Gespeichert.')
+    void reload()
+  }
 
   async function toggle(item: Item) {
     const add = !included.has(item.id)
@@ -38,9 +44,7 @@ export function TemplatePage({ id }: { id: string }) {
         c && {
           ...c,
           templates: c.templates.map((t) =>
-            t.id === id
-              ? { ...t, itemIds: add ? [...t.itemIds, item.id] : t.itemIds.filter((i) => i !== item.id) }
-              : t,
+            t.id === id ? { ...t, itemIds: add ? [...t.itemIds, item.id] : t.itemIds.filter((i) => i !== item.id) } : t,
           ),
         },
     )
@@ -54,102 +58,113 @@ export function TemplatePage({ id }: { id: string }) {
 
   return (
     <>
-      <header className="page-head">
-        <h1>{template.name}</h1>
-        <button className="primary" onClick={() => setEditItem('new')}>
-          Neuer Gegenstand
-        </button>
-      </header>
-      <p className="lead">
+      <PageHeader title={template.name} back={editing ? `vorlage/${id}` : 'vorlagen'}>
+        {editing ? (
+          <button className="button primary" onClick={() => replace(`vorlage/${id}`)}>
+            Fertig
+          </button>
+        ) : (
+          !template.includesAll && (
+            <button className="button primary" onClick={() => go(`vorlage/${id}/bearbeiten`)}>
+              Bearbeiten
+            </button>
+          )
+        )}
+      </PageHeader>
+      {(failed || error) && <div className="banner warn" role="alert">{failed ?? error}</div>}
+      <div className="muted">
         {template.includesAll
-          ? `Enthält immer alle ${catalog.items.length} Gegenstände.`
-          : `${included.size} Gegenstände. Tippe an, was in diese Vorlage gehört.`}
-      </p>
-
-      <div className="status">
-        <div className="status-line">
-          <input type="search" placeholder="Suchen" aria-label="Gegenstand suchen" value={search} onChange={(e) => setSearch(e.target.value)} />
-          {!template.includesAll && (
-            <label className="switch">
-              <input type="checkbox" checked={onlyIncluded} onChange={(e) => setOnlyIncluded(e.target.checked)} />
-              Nur Enthaltenes
-            </label>
-          )}
-        </div>
+          ? `Enthält immer alle ${countItems(catalog.items.length)}.`
+          : `${countItems(included.size)}${editing ? '. Tippe an, was hineingehört. Änderungen gelten sofort.' : ''}`}
       </div>
 
-      {(failed || error) && <Notice>{failed ?? error}</Notice>}
+      {editing && (
+        <section className="card form">
+          <Field label="Suchen">
+            <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </Field>
+          <div className="form-actions">
+            <button className="button" onClick={() => setOpen('item')}>
+              Gegenstand anlegen
+            </button>
+          </div>
+        </section>
+      )}
       {visible.length === 0 && (
-        <p className="empty">{query ? `Kein Gegenstand passt zu „${search.trim()}“.` : 'Noch nichts in dieser Vorlage.'}</p>
+        <Empty>
+          {editing
+            ? `Kein Gegenstand passt zu „${search.trim()}“. Über „Gegenstand anlegen“ kommt er dazu.`
+            : 'Noch nichts in dieser Vorlage. Über „Bearbeiten“ wählst du, was hineingehört.'}
+        </Empty>
       )}
 
-      <div className="categories">
+      <div className="columns">
         {groupByCategory(visible).map(([category, items]) => (
-          <section key={category}>
-            <h2>
-              {category} <span>{items.filter((i) => included.has(i.id)).length} dabei</span>
-            </h2>
-            <ul>
-              {items.map((item) => (
-                <li key={item.id} className="item pick">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={included.has(item.id)}
-                      disabled={template.includesAll}
-                      onChange={() => toggle(item)}
-                    />
-                    <span>{item.name}</span>
-                  </label>
-                  <button className="quiet" aria-label={`${item.name} bearbeiten`} onClick={() => setEditItem(item)}>
-                    Bearbeiten
-                  </button>
-                </li>
-              ))}
+          <Card
+            key={category}
+            title={category}
+            aside={
+              <span className="tag">
+                {editing ? `${items.filter((i) => included.has(i.id)).length} von ${items.length}` : items.length}
+              </span>
+            }
+          >
+            <ul className={`list${editing ? ' checks' : ''}`}>
+              {items.map((item) =>
+                editing ? (
+                  <li key={item.id} className="check pick">
+                    <label>
+                      <input type="checkbox" checked={included.has(item.id)} onChange={() => toggle(item)} />
+                      <span>{item.name}</span>
+                    </label>
+                  </li>
+                ) : (
+                  <li key={item.id} className="list-row">
+                    {item.name}
+                  </li>
+                ),
+              )}
             </ul>
-          </section>
+          </Card>
         ))}
       </div>
 
-      <div className="actions">
-        <button onClick={() => setOpen('rename')}>Vorlage umbenennen</button>
-        <button className="danger" onClick={() => setOpen('delete')}>
-          Vorlage löschen
-        </button>
-      </div>
+      <Card title="Diese Vorlage">
+        <div className="form-actions">
+          <button className="button" onClick={() => setOpen('rename')}>
+            Umbenennen
+          </button>
+          <button className="button danger" onClick={() => setOpen('delete')}>
+            Vorlage löschen
+          </button>
+        </div>
+      </Card>
 
-      {editItem && (
+      {open === 'item' && (
         <ItemDialog
-          item={editItem === 'new' ? null : editItem}
+          item={null}
           initialName={search.trim()}
           initialTemplateIds={[template.id]}
           catalog={catalog}
-          onClose={() => setEditItem(null)}
+          onClose={close}
           onSaved={() => {
-            setEditItem(null)
-            void reload()
+            setSearch('')
+            saved()
           }}
         />
       )}
-      {open === 'rename' && (
-        <RenameTemplate
-          template={template}
-          onClose={() => setOpen(null)}
-          onSaved={() => {
-            setOpen(null)
-            void reload()
-          }}
-        />
-      )}
+      {open === 'rename' && <RenameTemplate template={template} onClose={close} onSaved={saved} />}
       {open === 'delete' && (
         <ConfirmDialog
           title="Vorlage löschen?"
           text={`„${template.name}“ wird gelöscht. Die Gegenstände und bereits gestartete Packlisten bleiben.`}
           action="Vorlage löschen"
-          onClose={() => setOpen(null)}
+          busyText="Löscht …"
+          onClose={close}
           onConfirm={async () => {
             await backend.deleteTemplate(id)
-            go('vorlagen')
+            replace('vorlagen')
+            notify('Vorlage gelöscht.')
           }}
         />
       )}
@@ -160,7 +175,7 @@ export function TemplatePage({ id }: { id: string }) {
 function RenameTemplate({ template, onClose, onSaved }: { template: Template; onClose(): void; onSaved(): void }) {
   const [name, setName] = useState(template.name)
   return (
-    <Dialog title="Vorlage umbenennen" onClose={onClose}>
+    <Dialog guard title="Vorlage umbenennen" onClose={onClose}>
       <Form
         submit="Speichern"
         onSubmit={async () => {
@@ -169,7 +184,15 @@ function RenameTemplate({ template, onClose, onSaved }: { template: Template; on
         }}
       >
         <Field label="Name">
-          <input autoFocus required pattern=".*\S.*" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            className="input"
+            autoFocus
+            required
+            pattern=".*\S.*"
+            maxLength={40}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
         </Field>
       </Form>
     </Dialog>

@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { backend } from './backend'
-import { errorText, go, useRoute, useUser } from './hooks'
+import { errorText, useConnected, useUser } from './hooks'
+import { go, replace, useRoute } from './navigation'
+import { useNotice } from './notice'
 import { Account } from './pages/Account'
 import { Admin } from './pages/Admin'
 import { Auth } from './pages/Auth'
@@ -9,12 +11,22 @@ import { Items } from './pages/Items'
 import { ListPage } from './pages/ListPage'
 import { TemplatePage } from './pages/TemplatePage'
 import { Templates } from './pages/Templates'
-import { Notice } from './ui'
+import { ErrorState, Icon, Loading } from './ui'
+import type { IconName } from './ui/icons'
 
-export function App() {
+const TABS: { path: string; label: string; icon: IconName; pages: string[] }[] = [
+  { path: '', label: 'Packlisten', icon: 'bag', pages: ['', 'liste', 'beitreten'] },
+  { path: 'vorlagen', label: 'Vorlagen', icon: 'template', pages: ['vorlagen', 'vorlage'] },
+  { path: 'gegenstaende', label: 'Gegenstände', icon: 'items', pages: ['gegenstaende'] },
+  { path: 'ich', label: 'Ich', icon: 'user', pages: ['ich', 'verwaltung'] },
+]
+
+/** top steht über allen Seiten, z. B. die Leiste der Vorschau. */
+export function App({ top }: { top?: ReactNode }) {
   const user = useUser()
-  const [page = '', id = ''] = useRoute()
-
+  const connected = useConnected()
+  const notice = useNotice()
+  const [page = '', id = '', mode] = useRoute()
   const [offline, setOffline] = useState(false)
   const start = () => {
     setOffline(false)
@@ -24,58 +36,90 @@ export function App() {
 
   if (user === undefined)
     return offline ? (
-      <main className="wrap">
-        <Notice>Der Server ist nicht erreichbar. Bist du im Heimnetz oder per VPN verbunden?</Notice>
-        <button onClick={start}>Noch einmal versuchen</button>
+      <main className="auth">
+        <div className="banner warn" role="alert">
+          <span>
+            <strong>Server nicht erreichbar.</strong> Bist du im Heimnetz oder per VPN verbunden?
+          </span>
+          <span className="banner-actions">
+            <button className="button small" onClick={start}>
+              Noch einmal versuchen
+            </button>
+          </span>
+        </div>
       </main>
-    ) : null
+    ) : (
+      <Loading />
+    )
   if (user === null)
     return (
       <Auth
         key={page}
+        top={top}
         mode={page === 'registrieren' ? 'signUp' : page === 'passwort' ? 'reset' : 'signIn'}
         code={id}
         joining={page === 'beitreten'}
       />
     )
 
-  const tab = page === 'vorlagen' || page === 'vorlage' ? 'vorlagen' : page === 'konto' || page === 'verwaltung' ? 'konto' : page === 'gegenstaende' ? page : ''
   return (
-    <>
-      <nav aria-label="Hauptmenü">
-        <div className="wrap">
-          {[
-            ['', 'Packlisten'],
-            ['vorlagen', 'Vorlagen'],
-            ['gegenstaende', 'Gegenstände'],
-            ['konto', 'Konto'],
-          ].map(([path, label]) => (
-            <a key={path} href={`#/${path}`} aria-current={tab === path ? 'page' : undefined}>
-              {label}
-            </a>
-          ))}
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">Packliste</div>
+        <nav className="nav" aria-label="Hauptmenü">
+          {TABS.map((tab) => {
+            const active = tab.pages.includes(page)
+            return (
+              <a
+                key={tab.path}
+                className={`nav-link${active ? ' active' : ''}`}
+                href={`#/${tab.path}`}
+                aria-current={active ? 'page' : undefined}
+              >
+                <Icon name={tab.icon} />
+                <span>{tab.label}</span>
+              </a>
+            )
+          })}
+        </nav>
+        <button className="nav-link sidebar-logout" onClick={() => void backend.signOut()}>
+          <Icon name="logout" />
+          <span>Abmelden</span>
+        </button>
+      </aside>
+      <main className="content" key={user.id}>
+        {top}
+        <div className="notices" aria-live="polite">
+          {!connected && (
+            <div className="banner warn">
+              <span>
+                <strong>Server nicht erreichbar.</strong> Angezeigt werden die zuletzt geladenen Daten.
+              </span>
+            </div>
+          )}
+          {notice && <div className="banner ok">{notice}</div>}
         </div>
-      </nav>
-      <main className="wrap" key={user.id}>
-        {page === 'liste' ? (
-          <ListPage key={id} id={id} user={user} />
-        ) : page === 'vorlagen' ? (
-          <Templates />
-        ) : page === 'vorlage' ? (
-          <TemplatePage key={id} id={id} />
-        ) : page === 'gegenstaende' ? (
-          <Items />
-        ) : page === 'konto' ? (
-          <Account user={user} />
-        ) : page === 'verwaltung' && user.role === 'admin' ? (
-          <Admin user={user} />
-        ) : page === 'beitreten' ? (
-          <Join token={id} />
-        ) : (
-          <Home />
-        )}
+        <div className="page">
+          {page === 'liste' ? (
+            <ListPage key={id} id={id} user={user} />
+          ) : page === 'vorlagen' ? (
+            <Templates />
+          ) : page === 'vorlage' ? (
+            <TemplatePage key={id} id={id} editing={mode === 'bearbeiten'} />
+          ) : page === 'gegenstaende' ? (
+            <Items />
+          ) : page === 'ich' ? (
+            <Account user={user} />
+          ) : page === 'verwaltung' && user.role === 'admin' ? (
+            <Admin user={user} />
+          ) : page === 'beitreten' ? (
+            <Join token={id} />
+          ) : (
+            <Home />
+          )}
+        </div>
       </main>
-    </>
+    </div>
   )
 }
 
@@ -83,15 +127,19 @@ function Join({ token }: { token: string }) {
   const [error, setError] = useState<string>()
   useEffect(() => {
     backend.joinList(token).then(
-      (id) => location.replace(`#/liste/${id}`),
+      (id) => replace(`liste/${id}`),
       (e) => setError(errorText(e)),
     )
   }, [token])
-  if (!error) return <p>Packliste wird geöffnet …</p>
+  if (!error) return <Loading />
   return (
     <>
-      <Notice>{error}</Notice>
-      <button onClick={() => go('')}>Zu meinen Packlisten</button>
+      <ErrorState>{error}</ErrorState>
+      <div className="form-actions">
+        <button className="button" onClick={() => go('')}>
+          Zu meinen Packlisten
+        </button>
+      </div>
     </>
   )
 }

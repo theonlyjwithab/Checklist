@@ -3,19 +3,24 @@ import { backend } from '../backend'
 import type { User } from '../backend/types'
 import { errorText, useData } from '../hooks'
 import { formatDate } from '../lib'
-import { Dialog, Field, Form, Notice, PasswordFields } from '../ui'
+import { notify } from '../notice'
+import { getTheme, setTheme, type Theme } from '../theme'
+import { Card, Dialog, ErrorState, Field, Form, Icon, Loading, PageHeader, PasswordFields, Segmented } from '../ui'
 
 export function Account({ user }: { user: User }) {
   const { data: sessions, error, reload } = useData(() => backend.getSessions(), [])
+  const [theme, chooseTheme] = useState(getTheme)
   const [open, setOpen] = useState<'password' | 'delete' | null>(null)
   const [failed, setFailed] = useState<string>()
-  const [done, setDone] = useState<string>()
 
-  async function run(action: Promise<unknown>) {
+  async function run(action: Promise<unknown>, done?: string) {
     setFailed(undefined)
     try {
       await action
-      await reload()
+      if (done) {
+        notify(done)
+        await reload()
+      }
     } catch (e) {
       setFailed(errorText(e))
     }
@@ -23,47 +28,85 @@ export function Account({ user }: { user: User }) {
 
   return (
     <>
-      <header className="page-head">
-        <h1>{user.name}</h1>
-        <button onClick={() => run(backend.signOut())}>Abmelden</button>
-      </header>
-      {(failed || error) && <Notice>{failed ?? error}</Notice>}
-      {done && <p role="status" className="lead">{done}</p>}
+      <PageHeader title="Ich" />
+      {failed && <div className="banner warn" role="alert">{failed}</div>}
+
+      <Card title={user.name} aside={<span className="tag">{user.role === 'admin' ? 'Admin' : 'Benutzer'}</span>}>
+        <div className="form-actions">
+          <button className="button" onClick={() => setOpen('password')}>
+            Passwort ändern
+          </button>
+          <button className="button" onClick={() => run(backend.signOut())}>
+            Abmelden
+          </button>
+        </div>
+      </Card>
 
       {user.role === 'admin' && (
-        <ul className="rows spaced">
-          <li>
-            <a href="#/verwaltung">
-              <span>Verwaltung</span>
-              <small>Einladungen und Konten</small>
-            </a>
-          </li>
-        </ul>
+        <Card title="Admin">
+          <ul className="list">
+            <li>
+              <a className="list-row" href="#/verwaltung">
+                <Icon name="people" />
+                <span className="list-main">
+                  <span className="name">Verwaltung</span>
+                  <span className="muted small">Einladungen · Konten · Protokoll</span>
+                </span>
+                <span className="muted" aria-hidden="true">
+                  ›
+                </span>
+              </a>
+            </li>
+          </ul>
+        </Card>
       )}
 
-      <section className="block">
-        <h2>Angemeldete Geräte</h2>
-        <ul className="people">
+      <Card title="Design">
+        <Segmented<Theme>
+          label="Design"
+          options={[
+            ['auto', 'Automatisch'],
+            ['light', 'Hell'],
+            ['dark', 'Dunkel'],
+          ]}
+          value={theme}
+          onChange={(next) => {
+            setTheme(next)
+            chooseTheme(next)
+          }}
+        />
+      </Card>
+
+      <Card title="Angemeldete Geräte">
+        {!sessions && (error ? <ErrorState>{error}</ErrorState> : <Loading />)}
+        <ul className="list">
           {sessions?.map((s) => (
-            <li key={s.id}>
-              <span>
-                {s.device}
-                <small>{s.current ? 'dieses Gerät' : `seit ${formatDate(s.createdAt)}`}</small>
+            <li key={s.id} className="list-row">
+              <Icon name="device" />
+              <span className="list-main">
+                <span className="name">{s.device}</span>
+                <span className="muted small">angemeldet seit {formatDate(s.createdAt)}</span>
               </span>
+              {s.current && <span className="tag">dieses Gerät</span>}
             </li>
           ))}
         </ul>
         {sessions && sessions.length > 1 && (
-          <button onClick={() => run(backend.signOutOthers())}>Alle anderen abmelden</button>
+          <div className="form-actions">
+            <button className="button" onClick={() => run(backend.signOutOthers(), 'Alle anderen Geräte abgemeldet.')}>
+              Alle anderen abmelden
+            </button>
+          </div>
         )}
-      </section>
+      </Card>
 
-      <div className="actions">
-        <button onClick={() => setOpen('password')}>Passwort ändern</button>
-        <button className="danger" onClick={() => setOpen('delete')}>
-          Konto löschen
-        </button>
-      </div>
+      <Card title="Konto löschen">
+        <div className="form-actions">
+          <button className="button danger" onClick={() => setOpen('delete')}>
+            Konto löschen
+          </button>
+        </div>
+      </Card>
 
       {open === 'password' && (
         <ChangePassword
@@ -71,7 +114,7 @@ export function Account({ user }: { user: User }) {
           onClose={() => setOpen(null)}
           onDone={() => {
             setOpen(null)
-            setDone('Passwort geändert. Alle anderen Geräte sind abgemeldet.')
+            notify('Passwort geändert. Alle anderen Geräte sind abgemeldet.')
             void reload()
           }}
         />
@@ -85,9 +128,9 @@ function ChangePassword({ name, onClose, onDone }: { name: string; onClose(): vo
   const [old, setOld] = useState('')
   const [next, setNext] = useState('')
   return (
-    <Dialog title="Passwort ändern" onClose={onClose}>
+    <Dialog guard title="Passwort ändern" onClose={onClose}>
       <Form
-        submit="Passwort ändern"
+        submit="Speichern"
         onSubmit={async () => {
           await backend.changePassword(old, next)
           onDone()
@@ -96,7 +139,15 @@ function ChangePassword({ name, onClose, onDone }: { name: string; onClose(): vo
         {/* Damit Passwortmanager das richtige Konto aktualisieren. */}
         <input hidden readOnly autoComplete="username" value={name} />
         <Field label="Bisheriges Passwort">
-          <input autoFocus required type="password" autoComplete="current-password" value={old} onChange={(e) => setOld(e.target.value)} />
+          <input
+            className="input"
+            autoFocus
+            required
+            type="password"
+            autoComplete="current-password"
+            value={old}
+            onChange={(e) => setOld(e.target.value)}
+          />
         </Field>
         <PasswordFields value={next} onChange={setNext} />
       </Form>
@@ -109,12 +160,20 @@ function DeleteAccount({ onClose }: { onClose(): void }) {
   return (
     <Dialog title="Konto löschen?" onClose={onClose}>
       <p>
-        Deine Vorlagen und alle Packlisten, die du erstellt hast, werden endgültig gelöscht, auch für die Personen,
-        mit denen du sie teilst.
+        Deine Vorlagen und alle Packlisten, die du erstellt hast, werden endgültig gelöscht, auch für die Personen, mit
+        denen du sie teilst.
       </p>
-      <Form submit="Konto endgültig löschen" onSubmit={() => backend.deleteAccount(password)}>
+      <Form danger submit="Endgültig löschen" busyText="Löscht …" onSubmit={() => backend.deleteAccount(password)}>
         <Field label="Passwort zur Bestätigung">
-          <input autoFocus required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input
+            className="input"
+            autoFocus
+            required
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
         </Field>
       </Form>
     </Dialog>

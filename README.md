@@ -65,4 +65,6 @@ npm run dev
 
 Alle Endpunkte verlangen eine Sitzung, außer denen im Router `public` (`backend/packliste/app.py`). Ein Test prüft das für jeden Endpunkt.
 
+Die Gestaltung folgt dem [Design-Guide](https://claude.ai/artifact/KeLpakqFpz71cXZrjEiRPW). `frontend/src/grundlage.css` ist dessen Grundlage und enthält alle Farben und Bausteine, `app.css` nur Ergänzungen daraus.
+
 Neue Konten bekommen eine eigene Kopie von `backend/packliste/startvorlagen.json`.

@@ -14,6 +14,23 @@ let currentUser: User | null | undefined
 let stream: EventSource | undefined
 const userListeners = new Set<() => void>()
 const listListeners = new Set<() => void>()
+const connectionListeners = new Set<() => void>()
+let connected = true
+let offlineTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Meldet einen Ausfall erst nach zwei Sekunden, kurze Aussetzer bleiben unsichtbar. */
+function setConnected(value: boolean) {
+  const update = () => {
+    offlineTimer = undefined
+    if (connected === value) return
+    connected = value
+    connectionListeners.forEach((cb) => cb())
+  }
+  if (value) {
+    clearTimeout(offlineTimer)
+    update()
+  } else offlineTimer ??= setTimeout(update, 2000)
+}
 
 const listsChanged = () => listListeners.forEach((cb) => cb())
 
@@ -23,12 +40,14 @@ function openStream(interrupted = false) {
   stream = source
   source.onmessage = listsChanged
   source.onopen = () => {
+    setConnected(true)
     // Während der Unterbrechung könnten Änderungen gefehlt haben.
     if (interrupted) listsChanged()
     interrupted = false
   }
   source.onerror = () => {
     interrupted = true
+    setConnected(false)
     // Bei einer Fehlerantwort gibt der Browser auf: abgemeldet, gesperrt oder Server im Neustart.
     if (source.readyState === EventSource.CLOSED) setTimeout(() => stream === source && void reconnect(source), 1000)
   }
@@ -50,6 +69,7 @@ function setUser(user: User | null) {
   currentUser = user
   stream?.close()
   stream = undefined
+  setConnected(true)
   if (user) openStream()
   userListeners.forEach((cb) => cb())
 }
@@ -102,6 +122,12 @@ export const backend = {
   onListsChanged(cb: () => void) {
     listListeners.add(cb)
     return () => void listListeners.delete(cb)
+  },
+
+  connected: () => connected,
+  onConnection(cb: () => void) {
+    connectionListeners.add(cb)
+    return () => void connectionListeners.delete(cb)
   },
 
   loadUser,

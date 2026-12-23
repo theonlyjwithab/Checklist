@@ -175,6 +175,9 @@ export const backend: typeof realBackend = {
     return () => void listListeners.delete(cb)
   },
 
+  connected: () => true,
+  onConnection: () => () => {},
+
   loadUser: async () => setMe(data.me),
   async signIn(name) {
     const account = data.accounts.find((a) => same(a.name, name))
