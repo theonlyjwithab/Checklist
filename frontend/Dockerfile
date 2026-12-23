@@ -4,6 +4,8 @@ WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+# Die Typprüfung umfasst auch demo/, das die Startvorlagen des Backends einliest.
+COPY backend/packliste/startvorlagen.json /backend/packliste/startvorlagen.json
 RUN npm run build
 
 FROM caddy:2-alpine
