@@ -11,6 +11,8 @@ export interface Item {
   id: string
   name: string
   category: string
+  /** Auf geteilten Packlisten bringt das jeder selbst mit. */
+  perPerson: boolean
 }
 
 export interface Template {
@@ -30,15 +32,20 @@ export interface Member {
   id: string
   name: string
   isOwner: boolean
+  /** Wie viel die Person von dem eingepackt hat, was jeder selbst mitbringt. */
+  ownPacked: number
 }
 
 export interface ListItem {
   id: string
   name: string
   category: string
+  /** Jeder hakt nur für sich ab. Sonst gilt ein Haken für alle. */
+  perPerson: boolean
+  /** Aus Sicht der angemeldeten Person. */
   checked: boolean
-  /** Name der Person, die den Gegenstand eingepackt hat. */
-  checkedBy: string | null
+  /** Namen aller, die den Gegenstand eingepackt haben. */
+  checkedBy: string[]
 }
 
 export interface ListSummary {
@@ -49,6 +56,8 @@ export interface ListSummary {
   createdAt: number
   total: number
   packed: number
+  /** Wie viele Gegenstände jeder selbst mitbringt. */
+  ownTotal: number
   members: Member[]
 }
 

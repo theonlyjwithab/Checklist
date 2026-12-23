@@ -1,10 +1,12 @@
 """SQLite-Datenbank: eine Datei, private Zeilen tragen die Nummer ihres Kontos."""
 
+import json
 import os
 import sqlite3
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 
 SCHEMA = """
@@ -55,6 +57,8 @@ CREATE TABLE IF NOT EXISTS items (
     category TEXT NOT NULL,
     name TEXT NOT NULL,
     name_key TEXT NOT NULL,
+    -- Auf geteilten Listen bringt das jeder selbst mit.
+    per_person INTEGER NOT NULL DEFAULT 0,
     UNIQUE (owner_id, category, name_key)
 );
 CREATE TABLE IF NOT EXISTS templates (
@@ -91,17 +95,31 @@ CREATE TABLE IF NOT EXISTS list_items (
     category TEXT NOT NULL,
     name TEXT NOT NULL,
     name_key TEXT NOT NULL,
+    per_person INTEGER NOT NULL DEFAULT 0,
+    -- Der gemeinsame Haken; bei per_person zählen stattdessen die Zeilen in list_checks.
     checked INTEGER NOT NULL DEFAULT 0,
     -- Getrennt von checked: Löscht jemand sein Konto, bleibt der Haken.
     checked_by INTEGER REFERENCES users ON DELETE SET NULL,
     UNIQUE (list_id, category, name_key)
 );
+CREATE TABLE IF NOT EXISTS list_checks (
+    item_id INTEGER NOT NULL REFERENCES list_items ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    PRIMARY KEY (item_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS list_checks_user ON list_checks (user_id);
 """
 
 
 def name_key(name: str) -> str:
     """Schlüssel für den Vergleich ohne Groß- und Kleinschreibung, auch bei Umlauten."""
     return unicodedata.normalize("NFKC", name).strip().casefold()
+
+
+@cache
+def starter() -> dict:
+    """Vorlagen und Gegenstände, mit denen jedes Konto beginnt."""
+    return json.loads(Path(__file__).with_name("startvorlagen.json").read_text("utf-8"))
 
 
 def _connect() -> sqlite3.Connection:
@@ -113,11 +131,31 @@ def _connect() -> sqlite3.Connection:
     return con
 
 
+def _upgrade(con: sqlite3.Connection) -> None:
+    """Ergänzt Datenbanken aus älteren Fassungen."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        for table in ("items", "list_items"):
+            if any(c["name"] == "per_person" for c in con.execute(f"PRAGMA table_info({table})")):
+                continue
+            con.execute(f"ALTER TABLE {table} ADD COLUMN per_person INTEGER NOT NULL DEFAULT 0")
+            if table == "items":
+                con.executemany(
+                    "UPDATE items SET per_person = 1 WHERE category = ? AND name_key = ?",
+                    [(i["category"], name_key(i["name"])) for i in starter()["items"] if i["perPerson"]],
+                )
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    con.execute("COMMIT")
+
+
 def init() -> None:
     con = _connect()
     try:
         con.execute("PRAGMA journal_mode = WAL")
         con.executescript(SCHEMA)
+        _upgrade(con)
     finally:
         con.close()
 

@@ -18,6 +18,8 @@ export function Items() {
 
   const query = search.trim().toLocaleLowerCase('de')
   const visible = catalog?.items.filter((i) => i.name.toLocaleLowerCase('de').includes(query)) ?? []
+  const details = (item: Item) =>
+    [item.perPerson && 'jeder selbst', usedIn(item)].filter(Boolean).join(' · ')
   const usedIn = (item: Item) =>
     catalog?.templates
       .filter((t) => t.itemIds.includes(item.id))
@@ -54,7 +56,7 @@ export function Items() {
                 <li key={item.id} className="list-row">
                   <span className="list-main">
                     <span className="name">{item.name}</span>
-                    <span className="muted small">{usedIn(item)}</span>
+                    <span className="muted small">{details(item)}</span>
                   </span>
                   <span className="row-actions">
                     <IconButton icon="edit" label={`${item.name} bearbeiten`} onClick={() => setEditing(item)} />

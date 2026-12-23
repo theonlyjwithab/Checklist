@@ -13,7 +13,7 @@ it('stellt eigene Kategorien hinter die bekannten', () => {
 })
 
 it('zählt Gegenstände aus mehreren Vorlagen nur einmal', () => {
-  const items = ['1', '2', '3'].map((id) => ({ id, name: id, category: 'Bad' }))
+  const items = ['1', '2', '3'].map((id) => ({ id, name: id, category: 'Bad', perPerson: false }))
   const template = (id: string, itemIds: string[], includesAll = false) => ({ id, name: id, includesAll, itemIds })
   const catalog = { items, templates: [template('a', ['1', '2']), template('b', ['2']), template('alles', [], true)] }
   expect(itemsOfTemplates(catalog, ['a', 'b']).map((i) => i.id)).toEqual(['1', '2'])

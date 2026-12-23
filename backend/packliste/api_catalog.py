@@ -14,6 +14,8 @@ router = APIRouter()
 class ItemBody(BaseModel):
     name: text(80)
     category: text(40)
+    # Auf geteilten Listen bringt das jeder selbst mit.
+    perPerson: bool = False
 
 
 class NewItem(ItemBody):
@@ -53,7 +55,10 @@ def get_catalog(me: CurrentUser) -> dict:
     for link in links:
         item_ids.setdefault(link["template_id"], []).append(str(link["item_id"]))
     return {
-        "items": [{"id": str(i["id"]), "name": i["name"], "category": i["category"]} for i in items],
+        "items": [
+            {"id": str(i["id"]), "name": i["name"], "category": i["category"], "perPerson": bool(i["per_person"])}
+            for i in items
+        ],
         "templates": [
             {
                 "id": str(t["id"]),
@@ -69,7 +74,7 @@ def get_catalog(me: CurrentUser) -> dict:
 @router.post("/items", status_code=204)
 def add_item(body: NewItem, me: CurrentUser) -> None:
     with db.write() as con:
-        item_id = catalog.add_item(con, me.id, body.name, body.category)
+        item_id = catalog.add_item(con, me.id, body.name, body.category, body.perPerson)
         _put_in_templates(con, me.id, item_id, body.templateIds)
 
 
@@ -79,8 +84,8 @@ def update_item(item_id: int, body: ItemChange, me: CurrentUser) -> None:
         catalog.own_item(con, me.id, item_id)
         try:
             con.execute(
-                "UPDATE items SET name = ?, name_key = ?, category = ? WHERE id = ?",
-                (body.name, db.name_key(body.name), body.category, item_id),
+                "UPDATE items SET name = ?, name_key = ?, category = ?, per_person = ? WHERE id = ?",
+                (body.name, db.name_key(body.name), body.category, body.perPerson, item_id),
             )
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"„{body.name}“ gibt es in {body.category} schon.") from None

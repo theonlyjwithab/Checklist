@@ -122,6 +122,33 @@ export function Segmented<T extends string>({
   )
 }
 
+/** Wie ein Gegenstand auf geteilten Packlisten zählt. */
+export function WhoBringsField({
+  value,
+  hint,
+  onChange,
+}: {
+  value: boolean
+  hint: string
+  onChange(perPerson: boolean): void
+}) {
+  return (
+    <div className="field">
+      Wer bringt es mit?
+      <Segmented<'one' | 'each'>
+        label="Wer bringt es mit?"
+        options={[
+          ['one', 'Einer für alle'],
+          ['each', 'Jeder selbst'],
+        ]}
+        value={value ? 'each' : 'one'}
+        onChange={(v) => onChange(v === 'each')}
+      />
+      <span className="small">{hint}</span>
+    </div>
+  )
+}
+
 /** Neues Passwort mit Wiederholung, weil es sich nicht selbst zurücksetzen lässt. */
 export function PasswordFields({ value, onChange }: { value: string; onChange(v: string): void }) {
   const [repeat, setRepeat] = useState('')

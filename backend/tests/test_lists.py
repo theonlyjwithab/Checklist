@@ -1,5 +1,7 @@
 import pytest
 
+from packliste import db
+
 from .conftest import PASSWORD
 
 
@@ -10,6 +12,15 @@ def template(c, name):
 def new_list(c, *names, title="Test"):
     ids = [template(c, n)["id"] for n in names]
     return c.post("/api/lists", json={"title": title, "templateIds": ids}).json()["id"]
+
+
+def find(packlist, item_id):
+    return next(i for i in packlist["items"] if i["id"] == item_id)
+
+
+def shared_item(c, list_id):
+    """Ein Gegenstand, den nur eine Person mitbringen muss."""
+    return next(i for i in c.get(f"/api/lists/{list_id}").json()["items"] if not i["perPerson"])
 
 
 @pytest.fixture
@@ -112,12 +123,14 @@ def test_foreign_lists_look_missing(eljo, mia):
         ("POST", f"{base}/items", {"name": "x", "category": "Bad"}),
         ("PUT", f"{base}/items/{item}", {"checked": True}),
         ("DELETE", f"{base}/items/{item}", None),
+        ("PUT", f"{base}/per-person", {"itemIds": [item], "perPerson": True}),
         ("DELETE", f"{base}/members/1", None),
     ]:
         assert mia.request(method, path, json=body).status_code == 404, (method, path)
     # Ein Gegenstand einer fremden Liste ist auch über die eigene Liste nicht erreichbar.
     own = new_list(mia)
-    mia.put(f"/api/lists/{own}/items/{item}", json={"checked": True})
+    assert mia.put(f"/api/lists/{own}/items/{item}", json={"checked": True}).status_code == 404
+    mia.put(f"/api/lists/{own}/per-person", json={"itemIds": [item], "perPerson": True})
     mia.delete(f"/api/lists/{own}/items/{item}")
     after = eljo.get(base).json()
     assert (after["total"], after["packed"]) == (52, 0)
@@ -125,10 +138,10 @@ def test_foreign_lists_look_missing(eljo, mia):
 
 def test_pack_together(eljo, mia, shared):
     list_id, _ = shared
-    item = mia.get(f"/api/lists/{list_id}").json()["items"][0]
+    item = shared_item(mia, list_id)
     mia.put(f"/api/lists/{list_id}/items/{item['id']}", json={"checked": True})
     seen = eljo.get(f"/api/lists/{list_id}").json()
-    assert seen["packed"] == 1 and seen["items"][0]["checkedBy"] == "Mia"
+    assert seen["packed"] == 1 and find(seen, item["id"])["checkedBy"] == ["Mia"]
     assert [m["name"] for m in seen["members"]] == ["Eljo", "Mia"]
     eljo.post(f"/api/lists/{list_id}/reset")
     assert mia.get(f"/api/lists/{list_id}").json()["packed"] == 0
@@ -145,10 +158,80 @@ def test_removed_members_stay_out(eljo, mia, shared):
 
 def test_checks_survive_when_a_member_deletes_the_account(eljo, mia, shared):
     list_id, _ = shared
-    item = mia.get(f"/api/lists/{list_id}").json()["items"][0]
+    item = shared_item(mia, list_id)
     mia.put(f"/api/lists/{list_id}/items/{item['id']}", json={"checked": True})
     own = new_list(mia, title="Mias Liste")
     assert mia.post("/api/auth/delete-account", json={"password": PASSWORD}).status_code == 204
     seen = eljo.get(f"/api/lists/{list_id}").json()
-    assert seen["packed"] == 1 and seen["items"][0]["checkedBy"] is None and len(seen["members"]) == 1
+    assert seen["packed"] == 1 and find(seen, item["id"])["checkedBy"] == [] and len(seen["members"]) == 1
     assert eljo.get(f"/api/lists/{own}").status_code == 404
+
+
+def test_everyone_packs_their_own(eljo, mia, shared):
+    list_id, _ = shared
+    base = f"/api/lists/{list_id}"
+    view = lambda c: c.get(base).json()  # noqa: E731
+    item = next(i for i in view(eljo)["items"] if i["name"] == "Zahnbürste")
+    assert item["perPerson"]
+
+    mia.put(f"{base}/items/{item['id']}", json={"checked": True})
+    assert (find(view(mia), item["id"])["checked"], view(mia)["packed"]) == (True, 1)
+    assert (find(view(eljo), item["id"])["checked"], view(eljo)["packed"]) == (False, 0)
+    assert find(view(eljo), item["id"])["checkedBy"] == ["Mia"]
+    assert [(m["name"], m["ownPacked"]) for m in view(eljo)["members"]] == [("Eljo", 0), ("Mia", 1)]
+    assert eljo.get("/api/lists").json()[0]["packed"] == 0 and mia.get("/api/lists").json()[0]["packed"] == 1
+
+    eljo.put(f"{base}/items/{item['id']}", json={"checked": True})
+    mia.put(f"{base}/items/{item['id']}", json={"checked": False})
+    assert find(view(eljo), item["id"])["checkedBy"] == ["Eljo"]
+    eljo.post(f"{base}/reset")
+    assert view(eljo)["packed"] == 0
+
+
+def test_marking_keeps_existing_checks(eljo, mia, shared):
+    list_id, _ = shared
+    base = f"/api/lists/{list_id}"
+    item = shared_item(eljo, list_id)["id"]
+    mark = lambda value: mia.put(f"{base}/per-person", json={"itemIds": [item], "perPerson": value})  # noqa: E731
+    state = lambda c: find(c.get(base).json(), item)  # noqa: E731
+
+    eljo.put(f"{base}/items/{item}", json={"checked": True})
+    assert mark(True).status_code == 204
+    assert (state(eljo)["checked"], state(mia)["checked"]) == (True, False)
+    assert mark(False).status_code == 204
+    assert state(mia)["checked"] and state(mia)["checkedBy"] == ["Eljo"]
+
+
+def test_own_checks_go_when_a_member_leaves(eljo, mia, shared):
+    list_id, token = shared
+    base = f"/api/lists/{list_id}"
+    data = mia.get(base).json()
+    item = next(i for i in data["items"] if i["perPerson"])["id"]
+    mia.put(f"{base}/items/{item}", json={"checked": True})
+    member = next(m for m in data["members"] if m["name"] == "Mia")["id"]
+    assert mia.delete(f"{base}/members/{member}").status_code == 204
+    assert find(eljo.get(base).json(), item)["checkedBy"] == []
+    mia.post("/api/lists/join", json={"token": token})
+    assert mia.get(base).json()["packed"] == 0
+
+
+def test_choice_in_the_catalog_applies_to_new_lists(eljo):
+    zelt = next(i for i in eljo.get("/api/catalog").json()["items"] if i["name"] == "Zelt")
+    assert zelt["perPerson"] is False
+    eljo.put(f"/api/items/{zelt['id']}", json={"name": "Zelt", "category": "Schlafsachen", "perPerson": True})
+    items = eljo.get(f"/api/lists/{new_list(eljo, 'Outdoor')}").json()["items"]
+    assert next(i for i in items if i["name"] == "Zelt")["perPerson"] is True
+
+
+def test_older_databases_are_upgraded(eljo):
+    list_id = new_list(eljo, "Indoor")
+    with db.write() as con:
+        con.execute("DROP TABLE list_checks")
+        con.execute("ALTER TABLE items DROP COLUMN per_person")
+        con.execute("ALTER TABLE list_items DROP COLUMN per_person")
+    db.init()
+    db.init()
+    items = {i["name"]: i["perPerson"] for i in eljo.get("/api/catalog").json()["items"]}
+    assert items["Zahnbürste"] and not items["Zelt"]
+    # Laufende Listen verhalten sich weiter wie bisher.
+    assert not any(i["perPerson"] for i in eljo.get(f"/api/lists/{list_id}").json()["items"])

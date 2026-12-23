@@ -10,6 +10,7 @@ import {
   type AuditEntry,
   type Catalog,
   type Invite,
+  type Item,
   type ListItem,
   type ListSummary,
   type PackList,
@@ -17,7 +18,7 @@ import {
 } from '../src/backend/types'
 import { itemsOfTemplates } from '../src/lib'
 
-type StoredItem = Omit<ListItem, 'checkedBy'> & { by: string | null }
+type StoredItem = Omit<ListItem, 'checked' | 'checkedBy'> & { by: string[] }
 interface StoredList {
   id: string
   title: string
@@ -42,7 +43,7 @@ const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slic
 const same = (a: string, b: string) => a.trim().toLocaleLowerCase('de') === b.trim().toLocaleLowerCase('de')
 
 function starterCatalog(): Catalog {
-  const items = seed.items.map((i) => ({ id: newId(), name: i.name, category: i.category }))
+  const items = seed.items.map((i) => ({ id: newId(), name: i.name, category: i.category, perPerson: i.perPerson }))
   return {
     items,
     templates: [
@@ -65,7 +66,7 @@ function startList(catalog: Catalog, ownerId: string, title: string, templateIds
     createdAt: now(),
     ownerId,
     memberIds: [ownerId],
-    items: itemsOfTemplates(catalog, templateIds).map((i) => ({ ...i, id: newId(), checked: false, by: null })),
+    items: itemsOfTemplates(catalog, templateIds).map((i) => ({ ...i, id: newId(), by: [] })),
   }
 }
 
@@ -80,14 +81,27 @@ function sample(): Data {
   const cup = startList(catalogs.eljo, 'eljo', 'Turnier in Köln', template('Turnier'))
   cup.memberIds.push('mia')
   cup.items.forEach((item, n) => {
-    if (n % 4 < 2 && n < 30) Object.assign(item, { checked: true, by: n % 4 === 0 ? 'eljo' : 'mia' })
+    if (n % 4 < 2 && n < 30) item.by = [n % 4 === 0 ? 'eljo' : 'mia']
   })
   return { accounts, catalogs, lists: [bike, cup], invites: [], audit: [], me: 'eljo' }
 }
 
+/** Vorschauen, die vor „Jeder selbst“ gespeichert wurden. */
+function upgrade(old: Data): Data {
+  const own = (item: Item) =>
+    item.perPerson ?? seed.items.some((s) => s.perPerson && s.category === item.category && s.name === item.name)
+  for (const c of Object.values(old.catalogs)) for (const i of c.items) i.perPerson = own(i)
+  for (const i of old.lists.flatMap((l) => l.items)) {
+    i.perPerson = own(i)
+    i.by = ([] as (string | null)[]).concat(i.by).filter((id) => id !== null)
+  }
+  return old
+}
+
 let data: Data
 try {
-  data = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? sample()
+  const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null')
+  data = saved ? upgrade(saved) : sample()
 } catch {
   data = sample()
 }
@@ -150,14 +164,22 @@ function putInTemplates(itemId: string, templateIds: string[]) {
   }
 }
 
+const isChecked = (i: StoredItem) => (i.perPerson ? i.by.includes(user!.id) : i.by.length > 0)
+
 const summary = (l: StoredList): ListSummary => ({
   id: l.id,
   title: l.title,
   templateNames: l.templateNames,
   createdAt: l.createdAt,
   total: l.items.length,
-  packed: l.items.filter((i) => i.checked).length,
-  members: l.memberIds.map((id) => ({ id, name: nameOf(id) ?? '?', isOwner: id === l.ownerId })),
+  packed: l.items.filter(isChecked).length,
+  ownTotal: l.items.filter((i) => i.perPerson).length,
+  members: l.memberIds.map((id) => ({
+    id,
+    name: nameOf(id) ?? '?',
+    isOwner: id === l.ownerId,
+    ownPacked: l.items.filter((i) => i.perPerson && i.by.includes(id)).length,
+  })),
 })
 
 const notHere = async (): Promise<never> => {
@@ -222,17 +244,17 @@ export const backend: typeof realBackend = {
   getAudit: () => read(() => data.audit),
 
   getCatalog: () => read(catalog),
-  addItem: ({ name, category, templateIds }) =>
+  addItem: ({ name, category, perPerson, templateIds }) =>
     write(() => {
       checkUnique(name, category)
       const id = newId()
-      catalog().items.push({ id, name, category })
+      catalog().items.push({ id, name, category, perPerson })
       putInTemplates(id, templateIds)
     }),
-  updateItem: (id, { name, category, templateIds }) =>
+  updateItem: (id, { name, category, perPerson, templateIds }) =>
     write(() => {
       checkUnique(name, category, id)
-      Object.assign(catalog().items.find((i) => i.id === id)!, { name, category })
+      Object.assign(catalog().items.find((i) => i.id === id)!, { name, category, perPerson })
       putInTemplates(id, templateIds)
     }),
   deleteItem: (id) =>
@@ -267,7 +289,11 @@ export const backend: typeof realBackend = {
   getList: (id) =>
     read((): PackList => {
       const l = list(id)
-      return { ...summary(l), items: l.items.map(({ by, ...i }) => ({ ...i, checkedBy: nameOf(by) })) }
+      const items = l.items.map((i) => {
+        const { by, ...rest } = i
+        return { ...rest, checked: isChecked(i), checkedBy: by.map((id) => nameOf(id) ?? '?') }
+      })
+      return { ...summary(l), items }
     }),
   createList: ({ title, templateIds }) =>
     write(() => {
@@ -276,19 +302,29 @@ export const backend: typeof realBackend = {
       return created.id
     }),
   renameList: (id, title) => write(() => void (list(id).title = title.trim())),
-  resetList: (id) => write(() => list(id).items.forEach((i) => Object.assign(i, { checked: false, by: null }))),
+  resetList: (id) => write(() => list(id).items.forEach((i) => void (i.by = []))),
   deleteList: (id) => write(() => void (data.lists = data.lists.filter((l) => l !== list(id)))),
   setChecked: (listId, itemId, checked) =>
     write(() => {
       const item = list(listId).items.find((i) => i.id === itemId)
-      if (item) Object.assign(item, { checked, by: checked ? user!.id : null })
+      if (!item) return
+      const others = item.perPerson ? item.by.filter((id) => id !== user!.id) : []
+      item.by = checked ? [...others, user!.id] : others
     }),
-  addListItem: (listId, { name, category }) =>
+  setPerPerson: (listId, itemIds, perPerson) =>
+    write(() => {
+      for (const item of list(listId).items) {
+        if (!itemIds.includes(item.id)) continue
+        item.perPerson = perPerson
+        if (!perPerson) item.by = item.by.slice(0, 1)
+      }
+    }),
+  addListItem: (listId, { name, category, perPerson }) =>
     write(() => {
       const { items } = list(listId)
       if (items.some((i) => i.category === category && same(i.name, name)))
         throw new AppError(`„${name}“ steht schon auf der Liste.`)
-      items.push({ id: newId(), name, category, checked: false, by: null })
+      items.push({ id: newId(), name, category, perPerson, by: [] })
     }),
   removeListItem: (listId, itemId) =>
     write(() => {
@@ -301,6 +337,7 @@ export const backend: typeof realBackend = {
     write(() => {
       const l = list(listId)
       l.memberIds = l.memberIds.filter((m) => m !== userId)
+      for (const i of l.items) if (i.perPerson) i.by = i.by.filter((b) => b !== userId)
     }),
 }
 

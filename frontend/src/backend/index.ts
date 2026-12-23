@@ -4,6 +4,7 @@ import {
   type AuditEntry,
   type Catalog,
   type Invite,
+  type Item,
   type ListSummary,
   type PackList,
   type Session,
@@ -113,6 +114,8 @@ const thenLoadUser = async (request: Promise<void>) => {
   await loadUser()
 }
 
+type ItemInput = Omit<Item, 'id'> & { templateIds: string[] }
+
 export const backend = {
   user: () => currentUser,
   onUser(cb: () => void) {
@@ -150,8 +153,8 @@ export const backend = {
   getAudit: () => get<AuditEntry[]>('/admin/audit'),
 
   getCatalog: () => get<Catalog>('/catalog'),
-  addItem: (input: { name: string; category: string; templateIds: string[] }) => post('/items', input),
-  updateItem: (id: string, input: { name: string; category: string; templateIds: string[] }) => put(`/items/${id}`, input),
+  addItem: (input: ItemInput) => post('/items', input),
+  updateItem: (id: string, input: ItemInput) => put(`/items/${id}`, input),
   deleteItem: (id: string) => del(`/items/${id}`),
   createTemplate: (input: { name: string; baseId: string | null }) =>
     post<{ id: string }>('/templates', input).then((r) => r.id),
@@ -171,7 +174,9 @@ export const backend = {
   deleteList: (id: string) => del(`/lists/${id}`),
   setChecked: (listId: string, itemId: string, checked: boolean) =>
     put(`/lists/${listId}/items/${itemId}`, { checked }),
-  addListItem: (listId: string, input: { name: string; category: string }) => post(`/lists/${listId}/items`, input),
+  setPerPerson: (listId: string, itemIds: string[], perPerson: boolean) =>
+    put(`/lists/${listId}/per-person`, { itemIds, perPerson }),
+  addListItem: (listId: string, input: Omit<Item, 'id'>) => post(`/lists/${listId}/items`, input),
   removeListItem: (listId: string, itemId: string) => del(`/lists/${listId}/items/${itemId}`),
   /** Geheimer Schlüssel für den Teilen-Link. */
   getShareToken: (listId: string) => get<{ token: string }>(`/lists/${listId}/share`).then((r) => r.token),

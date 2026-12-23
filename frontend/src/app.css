@@ -31,7 +31,7 @@ h1, h2, .name { overflow-wrap: anywhere; }
 .list-row .muted.small { overflow-wrap: anywhere; }
 button.list-row { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }
 .list-main .progress { margin-top: 0.4rem; }
-.row-actions { display: flex; flex: none; gap: 0.5rem; }
+.row-actions { display: flex; flex: none; align-items: center; gap: 0.5rem; }
 .card > .list { margin-block: -0.35rem; }
 .card > .list + .form-actions { margin-top: 0.75rem; }
 

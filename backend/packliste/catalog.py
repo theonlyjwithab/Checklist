@@ -1,39 +1,31 @@
 """Eigener Bestand an Gegenständen und die Vorlagen daraus."""
 
-import json
 import sqlite3
-from functools import cache
-from pathlib import Path
 
 from fastapi import HTTPException
 
 from . import db
 
 
-@cache
-def _starter() -> dict:
-    return json.loads(Path(__file__).with_name("startvorlagen.json").read_text("utf-8"))
-
-
 def copy_starter(con: sqlite3.Connection, owner_id: int) -> None:
-    seed = _starter()
+    seed = db.starter()
     con.execute("INSERT INTO templates (owner_id, name, includes_all) VALUES (?, 'Alles', 1)", (owner_id,))
     template_ids = {
         name: con.execute("INSERT INTO templates (owner_id, name) VALUES (?, ?)", (owner_id, name)).lastrowid
         for name in seed["templates"]
     }
     for item in seed["items"]:
-        item_id = add_item(con, owner_id, item["name"], item["category"])
+        item_id = add_item(con, owner_id, item["name"], item["category"], item["perPerson"])
         con.executemany(
             "INSERT INTO template_items VALUES (?, ?)", [(template_ids[t], item_id) for t in item["templates"]]
         )
 
 
-def add_item(con: sqlite3.Connection, owner_id: int, name: str, category: str) -> int:
+def add_item(con: sqlite3.Connection, owner_id: int, name: str, category: str, per_person: bool) -> int:
     try:
         return con.execute(
-            "INSERT INTO items (owner_id, category, name, name_key) VALUES (?, ?, ?, ?)",
-            (owner_id, category, name, db.name_key(name)),
+            "INSERT INTO items (owner_id, category, name, name_key, per_person) VALUES (?, ?, ?, ?, ?)",
+            (owner_id, category, name, db.name_key(name), per_person),
         ).lastrowid
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"„{name}“ gibt es in {category} schon.") from None

@@ -37,6 +37,10 @@ export function Dialog({
       onChange={() => {
         changed.current = true
       }}
+      onClick={(e) => {
+        // Ein Umschalter besteht aus Knöpfen und meldet keine Eingabe.
+        if ((e.target as Element).closest('.segmented')) changed.current = true
+      }}
     >
       <CloseDialog value={close}>
         <div hidden={asking}>
@@ -72,11 +76,12 @@ export function Dialog({
   )
 }
 
-/** Schließt einen Dialog ohne Formular. */
-export function DialogDone() {
+/** Schließt einen Dialog ohne Formular; weitere Knöpfe stehen davor. */
+export function DialogDone({ children }: { children?: ReactNode }) {
   const close = useContext(CloseDialog)
   return (
     <div className="form-actions">
+      {children}
       <button className="button" onClick={close ?? undefined}>
         Schließen
       </button>

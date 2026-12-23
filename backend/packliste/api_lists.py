@@ -32,6 +32,12 @@ class Checked(BaseModel):
 class NewListItem(BaseModel):
     name: text(80)
     category: text(40)
+    perPerson: bool = False
+
+
+class PerPerson(BaseModel):
+    itemIds: list[int]
+    perPerson: bool
 
 
 class Join(BaseModel):
@@ -54,13 +60,20 @@ def _member_ids(con: sqlite3.Connection, list_id: int) -> list[int]:
     return [r[0] for r in con.execute("SELECT user_id FROM list_members WHERE list_id = ?", (list_id,))]
 
 
-def _summary(con: sqlite3.Connection, row: sqlite3.Row) -> dict:
-    total, packed = con.execute(
-        "SELECT count(*), coalesce(sum(checked), 0) FROM list_items WHERE list_id = ?", (row["id"],)
+def _summary(con: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict:
+    """„packed“ zählt aus Sicht der Person: Gemeinsames und das, was sie selbst eingepackt hat."""
+    total, own_total, shared_packed = con.execute(
+        """SELECT count(*), coalesce(sum(per_person), 0), coalesce(sum(checked AND NOT per_person), 0)
+           FROM list_items WHERE list_id = ?""",
+        (row["id"],),
     ).fetchone()
     members = con.execute(
-        "SELECT u.id, u.name FROM list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ?", (row["id"],)
+        """SELECT u.id, u.name, (SELECT count(*) FROM list_checks c JOIN list_items i ON i.id = c.item_id
+                                 WHERE i.list_id = m.list_id AND i.per_person AND c.user_id = u.id) AS own_packed
+           FROM list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ?""",
+        (row["id"],),
     ).fetchall()
+    packed = shared_packed + next(m["own_packed"] for m in members if m["id"] == user_id)
     return {
         "id": str(row["id"]),
         "title": row["title"],
@@ -68,8 +81,17 @@ def _summary(con: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "createdAt": row["created_at"],
         "total": total,
         "packed": packed,
+        "ownTotal": own_total,
         "members": sorted(
-            ({"id": str(m["id"]), "name": m["name"], "isOwner": m["id"] == row["owner_id"]} for m in members),
+            (
+                {
+                    "id": str(m["id"]),
+                    "name": m["name"],
+                    "isOwner": m["id"] == row["owner_id"],
+                    "ownPacked": m["own_packed"],
+                }
+                for m in members
+            ),
             key=lambda m: (not m["isOwner"], m["name"].casefold()),
         ),
     }
@@ -83,7 +105,7 @@ def get_lists(me: CurrentUser) -> list[dict]:
                WHERE m.user_id = ? ORDER BY l.id DESC""",
             (me.id,),
         ).fetchall()
-        return [_summary(con, r) for r in rows]
+        return [_summary(con, r, me.id) for r in rows]
 
 
 @router.post("")
@@ -97,8 +119,8 @@ def create_list(body: NewList, me: CurrentUser) -> dict:
         ).lastrowid
         con.execute("INSERT INTO list_members VALUES (?, ?)", (list_id, me.id))
         con.executemany(
-            "INSERT INTO list_items (list_id, category, name, name_key) VALUES (?, ?, ?, ?)",
-            [(list_id, i["category"], i["name"], i["name_key"]) for i in items],
+            "INSERT INTO list_items (list_id, category, name, name_key, per_person) VALUES (?, ?, ?, ?, ?)",
+            [(list_id, i["category"], i["name"], i["name_key"], i["per_person"]) for i in items],
         )
     events.publish([me.id])
     return {"id": str(list_id)}
@@ -125,16 +147,30 @@ def get_list(list_id: int, me: CurrentUser) -> dict:
                WHERE i.list_id = ? ORDER BY i.id""",
             (list_id,),
         ).fetchall()
-        summary = _summary(con, row)
+        own_checks: dict[int, list[sqlite3.Row]] = {}
+        for check in con.execute(
+            """SELECT c.item_id, u.id, u.name FROM list_checks c JOIN list_items i ON i.id = c.item_id
+               JOIN users u ON u.id = c.user_id WHERE i.list_id = ? ORDER BY u.name_key""",
+            (list_id,),
+        ):
+            own_checks.setdefault(check["item_id"], []).append(check)
+        summary = _summary(con, row, me.id)
+
+    def checks(item: sqlite3.Row) -> dict:
+        if item["per_person"]:
+            people = own_checks.get(item["id"], [])
+            return {"checked": any(p["id"] == me.id for p in people), "checkedBy": [p["name"] for p in people]}
+        return {"checked": bool(item["checked"]), "checkedBy": [item["by_name"]] if item["by_name"] else []}
+
     return summary | {
         "items": [
             {
                 "id": str(i["id"]),
                 "name": i["name"],
                 "category": i["category"],
-                "checked": bool(i["checked"]),
-                "checkedBy": i["by_name"],
+                "perPerson": bool(i["per_person"]),
             }
+            | checks(i)
             for i in items
         ]
     }
@@ -163,6 +199,7 @@ def reset_list(list_id: int, me: CurrentUser) -> None:
     with db.write() as con:
         _my_list(con, me.id, list_id)
         con.execute("UPDATE list_items SET checked = 0, checked_by = NULL WHERE list_id = ?", (list_id,))
+        con.execute("DELETE FROM list_checks WHERE item_id IN (SELECT id FROM list_items WHERE list_id = ?)", (list_id,))
         members = _member_ids(con, list_id)
     events.publish(members)
 
@@ -173,8 +210,8 @@ def add_list_item(list_id: int, body: NewListItem, me: CurrentUser) -> None:
         _my_list(con, me.id, list_id)
         try:
             con.execute(
-                "INSERT INTO list_items (list_id, category, name, name_key) VALUES (?, ?, ?, ?)",
-                (list_id, body.category, body.name, db.name_key(body.name)),
+                "INSERT INTO list_items (list_id, category, name, name_key, per_person) VALUES (?, ?, ?, ?, ?)",
+                (list_id, body.category, body.name, db.name_key(body.name), body.perPerson),
             )
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"„{body.name}“ steht schon auf der Liste.") from None
@@ -186,10 +223,46 @@ def add_list_item(list_id: int, body: NewListItem, me: CurrentUser) -> None:
 def set_checked(list_id: int, item_id: int, body: Checked, me: CurrentUser) -> None:
     with db.write() as con:
         _my_list(con, me.id, list_id)
-        con.execute(
-            "UPDATE list_items SET checked = ?, checked_by = ? WHERE id = ? AND list_id = ?",
-            (body.checked, me.id if body.checked else None, item_id, list_id),
-        )
+        item = con.execute("SELECT * FROM list_items WHERE id = ? AND list_id = ?", (item_id, list_id)).fetchone()
+        if not item:
+            raise HTTPException(404, "Diesen Gegenstand gibt es nicht mehr.")
+        if not item["per_person"]:
+            con.execute(
+                "UPDATE list_items SET checked = ?, checked_by = ? WHERE id = ?",
+                (body.checked, me.id if body.checked else None, item_id),
+            )
+        elif body.checked:
+            con.execute("INSERT OR IGNORE INTO list_checks VALUES (?, ?)", (item_id, me.id))
+        else:
+            con.execute("DELETE FROM list_checks WHERE item_id = ? AND user_id = ?", (item_id, me.id))
+        members = _member_ids(con, list_id)
+    events.publish(members)
+
+
+@router.put("/{list_id}/per-person", status_code=204)
+def set_per_person(list_id: int, body: PerPerson, me: CurrentUser) -> None:
+    """Legt fest, was jeder selbst mitbringt. Schon gesetzte Haken gehen dabei nicht verloren."""
+    with db.write() as con:
+        _my_list(con, me.id, list_id)
+        for item_id in set(body.itemIds):
+            item = con.execute(
+                "SELECT * FROM list_items WHERE id = ? AND list_id = ? AND per_person <> ?",
+                (item_id, list_id, body.perPerson),
+            ).fetchone()
+            if not item:
+                continue
+            if body.perPerson:
+                checked_by = None
+                if item["checked_by"]:
+                    con.execute("INSERT OR IGNORE INTO list_checks VALUES (?, ?)", (item_id, item["checked_by"]))
+            else:
+                first = con.execute("SELECT user_id FROM list_checks WHERE item_id = ?", (item_id,)).fetchone()
+                checked_by = first["user_id"] if first else None
+                con.execute("DELETE FROM list_checks WHERE item_id = ?", (item_id,))
+            con.execute(
+                "UPDATE list_items SET per_person = ?, checked = ?, checked_by = ? WHERE id = ?",
+                (body.perPerson, checked_by is not None, checked_by, item_id),
+            )
         members = _member_ids(con, list_id)
     events.publish(members)
 
@@ -218,6 +291,10 @@ def remove_member(list_id: int, user_id: int, me: CurrentUser) -> None:
             raise HTTPException(409, "Deine eigene Liste kannst du nur löschen.")
         members = _member_ids(con, list_id)
         con.execute("DELETE FROM list_members WHERE list_id = ? AND user_id = ?", (list_id, user_id))
+        con.execute(
+            "DELETE FROM list_checks WHERE user_id = ? AND item_id IN (SELECT id FROM list_items WHERE list_id = ?)",
+            (user_id, list_id),
+        )
         if user_id != me.id:
             # Neuer Link, damit die entfernte Person nicht wieder beitreten kann.
             con.execute("UPDATE lists SET share_token = ? WHERE id = ?", (secrets.token_urlsafe(24), list_id))
