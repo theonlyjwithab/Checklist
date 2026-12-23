@@ -31,6 +31,16 @@ Im Heimnetz stellt Caddy das Zertifikat selbst aus, deshalb warnt der Browser zu
 docker compose cp web:/data/caddy/pki/authorities/local/root.crt packliste-root.crt
 ```
 
+### Gültiges Zertifikat über DuckDNS
+
+Ohne Warnung geht es mit einem DuckDNS-Namen, der auf die LAN-Adresse des Servers zeigt. Caddy holt das Zertifikat dann bei Let's Encrypt per DNS-Challenge, ein Port im Router muss dafür nicht offen sein.
+
+1. Bei DuckDNS einen Namen anlegen, der auf die LAN-Adresse zeigt. Der Name steht in öffentlichen Zertifikats-Logs, also besser nichtssagend.
+2. In der Fritzbox für den Namen eine DNS-Rebind-Ausnahme eintragen.
+3. In `.env` den Namen als `PACKLISTE_HOST` eintragen, dazu `PACKLISTE_TLS=duckdns` und `DUCKDNS_TOKEN`, danach `chmod 600 .env` und `docker compose up -d --build`.
+
+Die App ist dann unter `https://<Name>.duckdns.org:<Port>` erreichbar, über die IP-Adresse nicht mehr.
+
 ### Betrieb
 
 ```sh

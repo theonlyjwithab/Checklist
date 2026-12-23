@@ -9,6 +9,8 @@ services:
     depends_on: [backend]
     environment:
       PACKLISTE_HOST: ${PACKLISTE_HOST:-localhost}
+      PACKLISTE_TLS: ${PACKLISTE_TLS:-auto}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:-}
     ports:
       # Eigener Port, damit nichts mit TrainWise zusammenstößt.
       - "${PACKLISTE_PORT:-8444}:443"

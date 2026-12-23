@@ -4,7 +4,21 @@
 	admin off
 }
 
+# Zertifikat: „auto“ stellt Caddy im Heimnetz selbst aus (Browser warnt), „duckdns“ holt es
+# von Let's Encrypt per DNS-Challenge. Der DuckDNS-Name zeigt auf die LAN-Adresse, kein Port
+# wird geöffnet. Auswahl über PACKLISTE_TLS, Token in DUCKDNS_TOKEN (beides in .env).
+(tls-auto) {
+}
+(tls-duckdns) {
+	tls {
+		dns duckdns {env.DUCKDNS_TOKEN}
+		# Öffentliche Resolver für die Prüfung des DNS-Eintrags (unabhängig von der Fritzbox)
+		resolvers 1.1.1.1 9.9.9.9
+	}
+}
+
 {$PACKLISTE_HOST:localhost} {
+	import tls-{$PACKLISTE_TLS:auto}
 	encode
 	header {
 		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
