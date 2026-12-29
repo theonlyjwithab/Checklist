@@ -4,7 +4,7 @@ import { Icon, type IconName } from './icons'
 
 export * from './dialog'
 export * from './fields'
-export { Icon } from './icons'
+export { Icon, Sign } from './icons'
 
 /** Titel mit höchstens einer Hauptaktion rechts, auf Unterseiten mit Pfeil zurück. */
 export function PageHeader({ title, back, children }: { title: string; back?: string; children?: ReactNode }) {

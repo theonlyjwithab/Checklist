@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { backend } from '../backend'
 import type { Item } from '../backend/types'
 import { useData } from '../hooks'
-import { describeQuantity, groupByCategory, WEATHER } from '../lib'
+import { describeQuantity, groupByCategory } from '../lib'
 import { notify } from '../notice'
-import { Card, ConfirmDialog, Empty, ErrorState, Field, IconButton, Loading, PageHeader } from '../ui'
+import { Card, ConfirmDialog, Empty, ErrorState, Field, IconButton, Loading, PageHeader, Sign } from '../ui'
 import { ItemDialog } from './ItemDialog'
 
 /** Der ganze Bestand an Gegenständen, unabhängig von einzelnen Vorlagen. */
@@ -18,20 +18,6 @@ export function Items() {
 
   const query = search.trim().toLocaleLowerCase('de')
   const visible = catalog?.items.filter((i) => i.name.toLocaleLowerCase('de').includes(query)) ?? []
-  const details = (item: Item) =>
-    [
-      item.quantity && describeQuantity(item.quantity),
-      item.weather && `nur ${WEATHER[item.weather].toLowerCase()}`,
-      item.perPerson && 'bringt jeder mit',
-      usedIn(item),
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  const usedIn = (item: Item) =>
-    catalog?.templates
-      .filter((t) => t.itemIds.includes(item.id))
-      .map((t) => t.name)
-      .join(' · ') || 'in keiner eigenen Vorlage'
 
   return (
     <>
@@ -63,7 +49,16 @@ export function Items() {
                 <li key={item.id} className="list-row">
                   <span className="list-main">
                     <span className="name">{item.name}</span>
-                    <span className="muted small">{details(item)}</span>
+                    <span className="muted small signs">
+                      {item.perPerson ? (
+                        <Sign name="people" label="Bringt jeder mit" />
+                      ) : (
+                        <Sign name="user" label="Einer für alle" />
+                      )}
+                      {item.weather !== 'warm' && <Sign name="snow" label="Bei Kälte" />}
+                      {item.weather !== 'cold' && <Sign name="sun" label="Bei Wärme" />}
+                      {item.quantity && describeQuantity(item.quantity)}
+                    </span>
                   </span>
                   <span className="row-actions">
                     <IconButton icon="edit" label={`${item.name} bearbeiten`} onClick={() => setEditing(item)} />
