@@ -114,8 +114,8 @@ function NewList({ onClose }: { onClose(): void }) {
         />
         <WeatherField
           label="Wetter"
-          none="Egal"
-          hint="Blendet aus, was nur bei anderem Wetter nötig ist."
+          none="Beides"
+          hint="Bei „Beides“ steht alles auf der Liste, sonst nur das Passende."
           value={weather}
           onChange={setWeather}
         />
