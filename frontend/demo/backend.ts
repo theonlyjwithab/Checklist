@@ -343,9 +343,13 @@ export const backend: typeof realBackend = {
     }),
   addListItem: (listId, { name, category, quantity, perPerson, personId }) =>
     write(() => {
-      const { items } = list(listId)
-      if (items.some((i) => i.category === category && same(i.name, name)))
-        throw new AppError(`„${name}“ steht schon auf der Liste, vielleicht wegen des Wetters ausgeblendet.`)
+      const { items, weather } = list(listId)
+      const existing = items.find((i) => i.category === category && same(i.name, name))
+      if (existing && !fitsWeather(existing, weather)) {
+        existing.weather = null
+        return
+      }
+      if (existing) throw new AppError(`„${name}“ steht schon auf der Liste.`)
       items.push({ id: newId(), name, category, quantity, weather: null, perPerson, personId, by: [] })
     }),
   removeListItem: (listId, itemId) =>

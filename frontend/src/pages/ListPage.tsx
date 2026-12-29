@@ -2,17 +2,15 @@ import { useState } from 'react'
 import { backend } from '../backend'
 import type { ListItem, Member, PackList, User, Who } from '../backend/types'
 import { errorText, useData } from '../hooks'
-import { CATEGORIES, countDays, countFor, groupByCategory, percent, WEATHER } from '../lib'
+import { countDays, countFor, groupByCategory, percent, WEATHER } from '../lib'
 import { go, goBack, leaveTo, linkTo } from '../navigation'
 import { notify } from '../notice'
 import {
   AskButton,
   Card,
-  CategoryField,
   ConfirmDialog,
   Dialog,
   DialogDone,
-  draftOf,
   Empty,
   ErrorState,
   Field,
@@ -23,14 +21,12 @@ import {
   NumberField,
   PageHeader,
   Progress,
-  QuantityField,
-  quantityOf,
   Segmented,
   ShareLink,
   WeatherField,
 } from '../ui'
 
-type Open = 'add' | 'share' | 'rename' | 'reset' | 'delete' | null
+type Open = 'share' | 'rename' | 'reset' | 'delete' | null
 
 /** Öffnet sich zum Abhaken; alles andere steht hinter dem Stift. */
 export function ListPage({ id, user, editing }: { id: string; user: User; editing: boolean }) {
@@ -147,7 +143,7 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
         ) : (
           <span className="row-actions">
             <IconButton icon="edit" label="Packliste bearbeiten" onClick={() => go(`liste/${id}/bearbeiten`)} />
-            <button className="button primary" onClick={() => setOpen('add')}>
+            <button className="button primary" onClick={() => go(`liste/${id}/hinzufuegen`)}>
               Hinzufügen
             </button>
           </span>
@@ -284,7 +280,6 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
           onClose={() => setAssigning(undefined)}
         />
       )}
-      {open === 'add' && <AddItem list={list} onClose={close} />}
       {open === 'share' && <Share list={list} onClose={close} />}
       {open === 'rename' && <Rename list={list} onClose={close} />}
       {open === 'reset' && (
@@ -325,7 +320,7 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
 const NOBODY: Who = { perPerson: false, personId: null }
 const sameWho = (a: Who, b: Who) => a.perPerson === b.perPerson && a.personId === b.personId
 
-const whoOptions = (members: Member[]): [string, Who][] => [
+export const whoOptions = (members: Member[]): [string, Who][] => [
   ['Egal wer', NOBODY],
   ['Jeder', { perPerson: true, personId: null }],
   ...members.map((m): [string, Who] => [m.name, { perPerson: false, personId: m.id }]),
@@ -365,57 +360,6 @@ function WhoDialog({
         })}
       </ul>
       <DialogDone />
-    </Dialog>
-  )
-}
-
-function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
-  const [name, setName] = useState('')
-  const [category, setCategory] = useState(CATEGORIES[0])
-  const [who, setWho] = useState(0)
-  const [quantity, setQuantity] = useState(() => draftOf(null))
-  const options = whoOptions(list.members)
-  return (
-    <Dialog guard title="Gegenstand hinzufügen" onClose={onClose}>
-      <Form
-        submit="Hinzufügen"
-        busyText="Fügt hinzu …"
-        onSubmit={async () => {
-          await backend.addListItem(list.id, {
-            name: name.trim(),
-            category: category.trim(),
-            quantity: quantityOf(quantity),
-            ...options[who][1],
-          })
-          onClose()
-          notify(`„${name.trim()}“ hinzugefügt.`)
-        }}
-      >
-        <Field label="Gegenstand" hint="Kommt nur auf diese Liste, nicht in die Vorlage.">
-          <input
-            className="input"
-            autoFocus
-            required
-            pattern=".*\S.*"
-            maxLength={80}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
-        <CategoryField value={category} known={list.items.map((i) => i.category)} onChange={setCategory} />
-        <QuantityField value={quantity} onChange={setQuantity} />
-        {list.members.length > 1 && (
-          <Field label="Wer bringt es mit?">
-            <select className="input" value={who} onChange={(e) => setWho(Number(e.target.value))}>
-              {options.map(([name], n) => (
-                <option key={n} value={n}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-      </Form>
     </Dialog>
   )
 }

@@ -4,6 +4,7 @@ import { errorText, useConnected, useUser } from './hooks'
 import { go, replace, useRoute } from './navigation'
 import { useNotice } from './notice'
 import { Account } from './pages/Account'
+import { AddItemsPage } from './pages/AddItemsPage'
 import { Admin } from './pages/Admin'
 import { Auth } from './pages/Auth'
 import { Home } from './pages/Home'
@@ -100,7 +101,9 @@ export function App({ top }: { top?: ReactNode }) {
           {notice && <div className="banner ok">{notice}</div>}
         </div>
         <div className="page">
-          {page === 'liste' ? (
+          {page === 'liste' && mode === 'hinzufuegen' ? (
+            <AddItemsPage key={id} id={id} />
+          ) : page === 'liste' ? (
             <ListPage key={id} id={id} user={user} editing={mode === 'bearbeiten'} />
           ) : page === 'vorlagen' ? (
             <Templates />

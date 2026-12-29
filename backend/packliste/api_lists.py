@@ -255,26 +255,36 @@ def add_list_item(list_id: int, body: NewListItem, me: CurrentUser) -> None:
     with db.write() as con:
         _my_list(con, me.id, list_id)
         person = _person(con, list_id, body)
-        try:
-            con.execute(
-                """INSERT INTO list_items (list_id, category, name, name_key, per_person, person_id, quantity)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    list_id,
-                    body.category,
-                    body.name,
-                    db.name_key(body.name),
-                    body.perPerson,
-                    person,
-                    catalog.dump_quantity(body.quantity),
-                ),
-            )
-        except sqlite3.IntegrityError:
-            raise HTTPException(
-                409, f"„{body.name}“ steht schon auf der Liste, vielleicht wegen des Wetters ausgeblendet."
-            ) from None
+        # Steht es wegen des Wetters nur ausgeblendet auf der Liste, kommt es wieder zum Vorschein.
+        shown = con.execute(
+            f"""UPDATE list_items SET weather = NULL WHERE id IN (
+                  SELECT i.id FROM lists l JOIN list_items i ON i.list_id = l.id
+                  WHERE l.id = ? AND i.category = ? AND i.name_key = ? AND NOT {FITS})""",
+            (list_id, body.category, db.name_key(body.name)),
+        ).rowcount
+        if not shown:
+            _insert_item(con, list_id, body, person)
         members = _member_ids(con, list_id)
     events.publish(members)
+
+
+def _insert_item(con: sqlite3.Connection, list_id: int, body: NewListItem, person: int | None) -> None:
+    try:
+        con.execute(
+            """INSERT INTO list_items (list_id, category, name, name_key, per_person, person_id, quantity)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                list_id,
+                body.category,
+                body.name,
+                db.name_key(body.name),
+                body.perPerson,
+                person,
+                catalog.dump_quantity(body.quantity),
+            ),
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, f"„{body.name}“ steht schon auf der Liste.") from None
 
 
 @router.put("/{list_id}/items/{item_id}", status_code=204)

@@ -318,3 +318,15 @@ def test_weather_hides_what_does_not_fit(eljo):
     warm = eljo.get(base).json()
     assert "Mütze" not in {i["name"] for i in warm["items"]}
     assert warm["packed"] == 1
+
+
+def test_adding_a_hidden_item_shows_it_again(eljo):
+    template = eljo.get("/api/catalog").json()["templates"][0]["id"]
+    new = {"title": "Therme", "templateIds": [template], "weather": "cold"}
+    base = f"/api/lists/{eljo.post('/api/lists', json=new).json()['id']}"
+    trunks = {"name": "Badehose", "category": "Kleider", "perPerson": True}
+    count = lambda: sum(i["name"] == "Badehose" for i in eljo.get(base).json()["items"])  # noqa: E731
+    assert count() == 0
+    assert eljo.post(f"{base}/items", json=trunks).status_code == 204
+    assert count() == 1
+    assert eljo.post(f"{base}/items", json=trunks).status_code == 409
