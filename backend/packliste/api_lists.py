@@ -9,7 +9,7 @@ import sqlite3
 import time
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import catalog, db, events
 from .auth import CurrentUser, text
@@ -17,11 +17,14 @@ from .auth import CurrentUser, text
 router = APIRouter(prefix="/lists")
 
 
-class Title(BaseModel):
+class ListBody(BaseModel):
     title: text(80)
+    # So viele Tage ist man weg, für die Mengenregeln.
+    days: int | None = Field(None, ge=1, le=365)
+    weather: catalog.Weather | None = None
 
 
-class NewList(Title):
+class NewList(ListBody):
     templateIds: list[int] = []
 
 
@@ -39,6 +42,7 @@ class Who(BaseModel):
 class NewListItem(Who):
     name: text(80)
     category: text(40)
+    quantity: catalog.Quantity | None = None
 
 
 class Assignment(Who):
@@ -47,6 +51,10 @@ class Assignment(Who):
 
 class Join(BaseModel):
     token: str
+
+
+# Was zum Wetter der Liste passt; alles Übrige ist ausgeblendet und zählt nicht mit.
+FITS = "(l.weather IS NULL OR i.weather IS NULL OR i.weather = l.weather)"
 
 
 def _my_list(con: sqlite3.Connection, user_id: int, list_id: int, *, owner: bool = False) -> sqlite3.Row:
@@ -76,19 +84,20 @@ def _person(con: sqlite3.Connection, list_id: int, who: Who) -> int | None:
 def _summary(con: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict:
     """„packed“ zählt aus Sicht der Person: Gemeinsames und das, was sie selbst eingepackt hat."""
     total, packed = con.execute(
-        """SELECT count(*), coalesce(sum(CASE WHEN i.per_person THEN c.user_id IS NOT NULL ELSE i.checked END), 0)
-           FROM list_items i LEFT JOIN list_checks c ON c.item_id = i.id AND c.user_id = ?
-           WHERE i.list_id = ?""",
+        f"""SELECT count(*), coalesce(sum(CASE WHEN i.per_person THEN c.user_id IS NOT NULL ELSE i.checked END), 0)
+            FROM lists l JOIN list_items i ON i.list_id = l.id AND {FITS}
+            LEFT JOIN list_checks c ON c.item_id = i.id AND c.user_id = ?
+            WHERE l.id = ?""",
         (user_id, row["id"]),
     ).fetchone()
     # Zu jeder Person: was jeder selbst mitbringt und was ihr zugeteilt ist.
     members = con.execute(
-        """SELECT u.id, u.name, count(i.id) AS own_total,
+        f"""SELECT u.id, u.name, count(i.id) AS own_total,
                   coalesce(sum(CASE WHEN i.per_person THEN c.user_id IS NOT NULL ELSE i.checked END), 0) AS own_packed
-           FROM list_members m JOIN users u ON u.id = m.user_id
-           LEFT JOIN list_items i ON i.list_id = m.list_id AND (i.per_person OR i.person_id = u.id)
+           FROM lists l JOIN list_members m ON m.list_id = l.id JOIN users u ON u.id = m.user_id
+           LEFT JOIN list_items i ON i.list_id = l.id AND (i.per_person OR i.person_id = u.id) AND {FITS}
            LEFT JOIN list_checks c ON c.item_id = i.id AND c.user_id = u.id
-           WHERE m.list_id = ? GROUP BY u.id""",
+           WHERE l.id = ? GROUP BY u.id""",
         (row["id"],),
     ).fetchall()
     return {
@@ -96,6 +105,8 @@ def _summary(con: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict:
         "title": row["title"],
         "templateNames": json.loads(row["template_names"]),
         "createdAt": row["created_at"],
+        "days": row["days"],
+        "weather": row["weather"],
         "total": total,
         "packed": packed,
         "members": sorted(
@@ -131,13 +142,26 @@ def create_list(body: NewList, me: CurrentUser) -> dict:
         templates = [catalog.own_template(con, me.id, t) for t in dict.fromkeys(body.templateIds)]
         items = catalog.items_of_templates(con, me.id, templates)
         list_id = con.execute(
-            "INSERT INTO lists (owner_id, title, template_names, share_token, created_at) VALUES (?, ?, ?, ?, ?)",
-            (me.id, body.title, json.dumps([t["name"] for t in templates]), secrets.token_urlsafe(24), int(time.time())),
+            """INSERT INTO lists (owner_id, title, days, weather, template_names, share_token, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                me.id,
+                body.title,
+                body.days,
+                body.weather,
+                json.dumps([t["name"] for t in templates]),
+                secrets.token_urlsafe(24),
+                int(time.time()),
+            ),
         ).lastrowid
         con.execute("INSERT INTO list_members VALUES (?, ?)", (list_id, me.id))
         con.executemany(
-            "INSERT INTO list_items (list_id, category, name, name_key, per_person) VALUES (?, ?, ?, ?, ?)",
-            [(list_id, i["category"], i["name"], i["name_key"], i["per_person"]) for i in items],
+            """INSERT INTO list_items (list_id, category, name, name_key, per_person, quantity, weather)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [
+                (list_id, i["category"], i["name"], i["name_key"], i["per_person"], i["quantity"], i["weather"])
+                for i in items
+            ],
         )
     events.publish([me.id])
     return {"id": str(list_id)}
@@ -160,8 +184,8 @@ def get_list(list_id: int, me: CurrentUser) -> dict:
     with db.read() as con:
         row = _my_list(con, me.id, list_id)
         items = con.execute(
-            """SELECT i.*, u.name AS by_name FROM list_items i LEFT JOIN users u ON u.id = i.checked_by
-               WHERE i.list_id = ? ORDER BY i.id""",
+            f"""SELECT i.*, u.name AS by_name FROM lists l JOIN list_items i ON i.list_id = l.id AND {FITS}
+                LEFT JOIN users u ON u.id = i.checked_by WHERE l.id = ? ORDER BY i.id""",
             (list_id,),
         ).fetchall()
         own_checks: dict[int, list[sqlite3.Row]] = {}
@@ -187,6 +211,7 @@ def get_list(list_id: int, me: CurrentUser) -> dict:
                 "category": i["category"],
                 "perPerson": bool(i["per_person"]),
                 "personId": str(i["person_id"]) if i["person_id"] else None,
+                "quantity": catalog.load_quantity(i),
             }
             | checks(i)
             for i in items
@@ -195,10 +220,13 @@ def get_list(list_id: int, me: CurrentUser) -> dict:
 
 
 @router.put("/{list_id}", status_code=204)
-def rename_list(list_id: int, body: Title, me: CurrentUser) -> None:
+def update_list(list_id: int, body: ListBody, me: CurrentUser) -> None:
     with db.write() as con:
         _my_list(con, me.id, list_id)
-        con.execute("UPDATE lists SET title = ? WHERE id = ?", (body.title, list_id))
+        con.execute(
+            "UPDATE lists SET title = ?, days = ?, weather = ? WHERE id = ?",
+            (body.title, body.days, body.weather, list_id),
+        )
         members = _member_ids(con, list_id)
     events.publish(members)
 
@@ -229,12 +257,22 @@ def add_list_item(list_id: int, body: NewListItem, me: CurrentUser) -> None:
         person = _person(con, list_id, body)
         try:
             con.execute(
-                """INSERT INTO list_items (list_id, category, name, name_key, per_person, person_id)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (list_id, body.category, body.name, db.name_key(body.name), body.perPerson, person),
+                """INSERT INTO list_items (list_id, category, name, name_key, per_person, person_id, quantity)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    list_id,
+                    body.category,
+                    body.name,
+                    db.name_key(body.name),
+                    body.perPerson,
+                    person,
+                    catalog.dump_quantity(body.quantity),
+                ),
             )
         except sqlite3.IntegrityError:
-            raise HTTPException(409, f"„{body.name}“ steht schon auf der Liste.") from None
+            raise HTTPException(
+                409, f"„{body.name}“ steht schon auf der Liste, vielleicht wegen des Wetters ausgeblendet."
+            ) from None
         members = _member_ids(con, list_id)
     events.publish(members)
 

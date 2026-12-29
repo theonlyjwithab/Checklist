@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { backend } from '../backend'
 import type { ListItem, Member, PackList, User, Who } from '../backend/types'
 import { errorText, useData } from '../hooks'
-import { CATEGORIES, groupByCategory, percent } from '../lib'
+import { CATEGORIES, countDays, countFor, groupByCategory, percent, WEATHER } from '../lib'
 import { go, goBack, leaveTo, linkTo } from '../navigation'
 import { notify } from '../notice'
 import {
@@ -12,6 +12,7 @@ import {
   ConfirmDialog,
   Dialog,
   DialogDone,
+  draftOf,
   Empty,
   ErrorState,
   Field,
@@ -19,10 +20,14 @@ import {
   Icon,
   IconButton,
   Loading,
+  NumberField,
   PageHeader,
   Progress,
+  QuantityField,
+  quantityOf,
   Segmented,
   ShareLink,
+  WeatherField,
 } from '../ui'
 
 type Open = 'add' | 'share' | 'rename' | 'reset' | 'delete' | null
@@ -82,6 +87,15 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
     return apply(
       (all) => all.map((i) => (ids.includes(i.id) ? { ...i, ...who } : i)),
       () => backend.setWho(id, ids, who),
+    )
+  }
+  const label = (item: ListItem) => {
+    const count = countFor(item.quantity, list.days)
+    return (
+      <span>
+        {count !== null && <strong>{count} × </strong>}
+        {item.name}
+      </span>
     )
   }
   const nameOf = (personId: string | null) => list.members.find((m) => m.id === personId)?.name
@@ -146,7 +160,7 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
           <Card title="Diese Liste">
             <div className="form-actions">
               <button className="button" onClick={() => setOpen('rename')}>
-                Umbenennen
+                Angaben ändern
               </button>
               <button className="button" onClick={() => setOpen('reset')} disabled={untouched}>
                 Neu beginnen
@@ -174,7 +188,7 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
                   {items.map((item) => (
                     <li key={item.id} className="list-row">
                       <span className="list-main">
-                        <span>{item.name}</span>
+                        {label(item)}
                         {(item.perPerson || item.personId) && (
                           <span className="muted small">{item.perPerson ? 'jeder' : nameOf(item.personId)}</span>
                         )}
@@ -204,6 +218,8 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
                 <span className="hero-number">{percent(packed, total)} %</span>
                 <span className="muted small">
                   {packed} von {total} eingepackt
+                  {list.days && ` · ${countDays(list.days)}`}
+                  {list.weather && ` · ${WEATHER[list.weather].toLowerCase()}`}
                 </span>
               </div>
               <Segmented<'all' | 'open'>
@@ -238,7 +254,7 @@ export function ListPage({ id, user, editing }: { id: string; user: User; editin
                       <li key={item.id} className={`check${item.checked ? ' done' : ''}`}>
                         <label>
                           <input type="checkbox" checked={item.checked} onChange={() => toggle(item)} />
-                          <span>{item.name}</span>
+                          {label(item)}
                           {shared && (item.perPerson || item.checked || item.personId) && (
                             <small className={`small${item.checked ? '' : ' muted'}`}>
                               {item.perPerson ? `jeder · ${item.checkedBy.length}/${people}` : item.checked ? item.checkedBy[0] : nameOf(item.personId)}
@@ -357,6 +373,7 @@ function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
   const [name, setName] = useState('')
   const [category, setCategory] = useState(CATEGORIES[0])
   const [who, setWho] = useState(0)
+  const [quantity, setQuantity] = useState(() => draftOf(null))
   const options = whoOptions(list.members)
   return (
     <Dialog guard title="Gegenstand hinzufügen" onClose={onClose}>
@@ -364,7 +381,12 @@ function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
         submit="Hinzufügen"
         busyText="Fügt hinzu …"
         onSubmit={async () => {
-          await backend.addListItem(list.id, { name: name.trim(), category: category.trim(), ...options[who][1] })
+          await backend.addListItem(list.id, {
+            name: name.trim(),
+            category: category.trim(),
+            quantity: quantityOf(quantity),
+            ...options[who][1],
+          })
           onClose()
           notify(`„${name.trim()}“ hinzugefügt.`)
         }}
@@ -381,6 +403,7 @@ function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
           />
         </Field>
         <CategoryField value={category} known={list.items.map((i) => i.category)} onChange={setCategory} />
+        <QuantityField value={quantity} onChange={setQuantity} />
         {list.members.length > 1 && (
           <Field label="Wer bringt es mit?">
             <select className="input" value={who} onChange={(e) => setWho(Number(e.target.value))}>
@@ -399,12 +422,14 @@ function AddItem({ list, onClose }: { list: PackList; onClose(): void }) {
 
 function Rename({ list, onClose }: { list: PackList; onClose(): void }) {
   const [title, setTitle] = useState(list.title)
+  const [days, setDays] = useState(list.days)
+  const [weather, setWeather] = useState(list.weather)
   return (
-    <Dialog guard title="Umbenennen" onClose={onClose}>
+    <Dialog guard title="Angaben ändern" onClose={onClose}>
       <Form
         submit="Speichern"
         onSubmit={async () => {
-          await backend.renameList(list.id, title)
+          await backend.updateList(list.id, { title, days, weather })
           onClose()
           notify('Gespeichert.')
         }}
@@ -420,6 +445,20 @@ function Rename({ list, onClose }: { list: PackList; onClose(): void }) {
             onChange={(e) => setTitle(e.target.value)}
           />
         </Field>
+        <NumberField
+          label="Wie viele Tage?"
+          hint="Die Anzahlen rechnen sich neu aus, Haken bleiben stehen."
+          max={365}
+          value={days}
+          onChange={setDays}
+        />
+        <WeatherField
+          label="Wetter"
+          none="Egal"
+          hint="Blendet aus, was nur bei anderem Wetter nötig ist."
+          value={weather}
+          onChange={setWeather}
+        />
       </Form>
     </Dialog>
   )

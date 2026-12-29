@@ -1,10 +1,34 @@
 """Eigener Bestand an Gegenständen und die Vorlagen daraus."""
 
+import json
 import sqlite3
+from typing import Literal
 
 from fastapi import HTTPException
+from pydantic import BaseModel, Field
 
 from . import db
+
+
+Weather = Literal["cold", "warm"]
+
+
+class Quantity(BaseModel):
+    """Wie viel man braucht: „amount“ Stück, mit „perDays“ je angefangene so viele Tage."""
+
+    amount: int = Field(ge=1, le=99)
+    perDays: int | None = Field(None, ge=1, le=99)
+    # Beides nur zusammen mit perDays.
+    extra: int = Field(0, ge=0, le=99)
+    max: int | None = Field(None, ge=1, le=99)
+
+
+def dump_quantity(quantity: Quantity | None) -> str | None:
+    return quantity.model_dump_json() if quantity else None
+
+
+def load_quantity(row: sqlite3.Row) -> dict | None:
+    return json.loads(row["quantity"]) if row["quantity"] else None
 
 
 def copy_starter(con: sqlite3.Connection, owner_id: int) -> None:
@@ -15,17 +39,27 @@ def copy_starter(con: sqlite3.Connection, owner_id: int) -> None:
         for name in seed["templates"]
     }
     for item in seed["items"]:
-        item_id = add_item(con, owner_id, item["name"], item["category"], item["perPerson"])
+        quantity = Quantity(**item["quantity"]) if "quantity" in item else None
+        item_id = add_item(con, owner_id, item["name"], item["category"], item["perPerson"], quantity, item.get("weather"))
         con.executemany(
             "INSERT INTO template_items VALUES (?, ?)", [(template_ids[t], item_id) for t in item["templates"]]
         )
 
 
-def add_item(con: sqlite3.Connection, owner_id: int, name: str, category: str, per_person: bool) -> int:
+def add_item(
+    con: sqlite3.Connection,
+    owner_id: int,
+    name: str,
+    category: str,
+    per_person: bool,
+    quantity: Quantity | None,
+    weather: Weather | None,
+) -> int:
     try:
         return con.execute(
-            "INSERT INTO items (owner_id, category, name, name_key, per_person) VALUES (?, ?, ?, ?, ?)",
-            (owner_id, category, name, db.name_key(name), per_person),
+            """INSERT INTO items (owner_id, category, name, name_key, per_person, quantity, weather)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (owner_id, category, name, db.name_key(name), per_person, dump_quantity(quantity), weather),
         ).lastrowid
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"„{name}“ gibt es in {category} schon.") from None

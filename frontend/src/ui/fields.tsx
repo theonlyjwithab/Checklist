@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { CATEGORIES } from '../lib'
+import type { Quantity, Weather } from '../backend/types'
+import { CATEGORIES, countFor, WEATHER } from '../lib'
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -118,6 +119,136 @@ export function Segmented<T extends string>({
           {text}
         </button>
       ))}
+    </div>
+  )
+}
+
+/** Kalt, warm oder keins von beiden. */
+export function WeatherField({
+  label,
+  none,
+  hint,
+  value,
+  onChange,
+}: {
+  label: string
+  /** Beschriftung, wenn das Wetter keine Rolle spielt. */
+  none: string
+  hint: string
+  value: Weather | null
+  onChange(v: Weather | null): void
+}) {
+  return (
+    <div className="field">
+      {label}
+      <Segmented<Weather | ''>
+        label={label}
+        options={[
+          ['', none],
+          ['cold', WEATHER.cold],
+          ['warm', WEATHER.warm],
+        ]}
+        value={value ?? ''}
+        onChange={(v) => onChange(v || null)}
+      />
+      <span className="small">{hint}</span>
+    </div>
+  )
+}
+
+export function NumberField({
+  label,
+  hint,
+  min = 1,
+  max = 99,
+  required,
+  placeholder,
+  value,
+  onChange,
+}: {
+  label: string
+  hint?: string
+  min?: number
+  max?: number
+  required?: boolean
+  placeholder?: string
+  value: number | null
+  onChange(v: number | null): void
+}) {
+  return (
+    <Field label={label} hint={hint}>
+      <input
+        className="input"
+        type="number"
+        inputMode="numeric"
+        required={required}
+        min={min}
+        max={max}
+        placeholder={placeholder}
+        value={value ?? ''}
+        onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+      />
+    </Field>
+  )
+}
+
+/** Eingaben für die Mengenregel; leere Pflichtfelder hält das Formular beim Absenden an. */
+export type QuantityDraft = { [K in keyof Quantity]: number | null } & { mode: 'none' | 'fixed' | 'days' }
+
+export const draftOf = (q: Quantity | null): QuantityDraft => ({
+  mode: !q ? 'none' : q.perDays === null ? 'fixed' : 'days',
+  amount: q?.amount ?? 1,
+  perDays: q?.perDays ?? 1,
+  extra: q?.extra ?? 0,
+  max: q?.max ?? null,
+})
+
+export function quantityOf({ mode, amount, perDays, extra, max }: QuantityDraft): Quantity | null {
+  if (mode === 'none') return null
+  const days = mode === 'days'
+  return { amount: amount ?? 1, perDays: days ? (perDays ?? 1) : null, extra: days ? (extra ?? 0) : 0, max: days ? max : null }
+}
+
+/** Wie viel man von einem Gegenstand braucht, auf Wunsch aus den Reisetagen berechnet. */
+export function QuantityField({ value, onChange }: { value: QuantityDraft; onChange(v: QuantityDraft): void }) {
+  const set = (change: Partial<QuantityDraft>) => onChange({ ...value, ...change })
+  const example = (days: number) => countFor(quantityOf(value), days)
+  return (
+    <div className="field">
+      Anzahl
+      <Segmented<QuantityDraft['mode']>
+        label="Anzahl"
+        options={[
+          ['none', 'Ohne'],
+          ['fixed', 'Fest'],
+          ['days', 'Nach Tagen'],
+        ]}
+        value={value.mode}
+        onChange={(mode) => set({ mode })}
+      />
+      {value.mode === 'fixed' && (
+        <NumberField required label="Stück" value={value.amount} onChange={(amount) => set({ amount })} />
+      )}
+      {value.mode === 'days' && (
+        <>
+          <div className="number-grid">
+            <NumberField required label="Stück" value={value.amount} onChange={(amount) => set({ amount })} />
+            <NumberField required label="je … Tage" value={value.perDays} onChange={(perDays) => set({ perDays })} />
+            <NumberField min={0} label="zusätzlich" value={value.extra} onChange={(extra) => set({ extra })} />
+            <NumberField
+              label="höchstens"
+              placeholder="egal"
+              value={value.max}
+              onChange={(max) => set({ max })}
+            />
+          </div>
+          {value.amount && value.perDays ? (
+            <span className="small" aria-live="polite">
+              Bei 5 Tagen {example(5)} Stück, bei 10 Tagen {example(10)}.
+            </span>
+          ) : null}
+        </>
+      )}
     </div>
   )
 }

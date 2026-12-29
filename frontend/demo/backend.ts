@@ -14,14 +14,15 @@ import {
   type ListItem,
   type ListSummary,
   type PackList,
+  type Trip,
   type User,
+  type Weather,
 } from '../src/backend/types'
-import { itemsOfTemplates } from '../src/lib'
+import { fitsWeather, itemsOfTemplates } from '../src/lib'
 
-type StoredItem = Omit<ListItem, 'checked' | 'checkedBy'> & { by: string[] }
-interface StoredList {
+type StoredItem = Omit<ListItem, 'checked' | 'checkedBy'> & { weather: Weather | null; by: string[] }
+interface StoredList extends Trip {
   id: string
-  title: string
   templateNames: string[]
   createdAt: number
   ownerId: string
@@ -42,8 +43,14 @@ const now = () => Math.floor(Date.now() / 1000)
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
 const same = (a: string, b: string) => a.trim().toLocaleLowerCase('de') === b.trim().toLocaleLowerCase('de')
 
+/** Mengenregel und Wetter, wie sie der Server für diesen Gegenstand vorgibt. */
+function preset(item: { name: string; category: string }): Pick<Item, 'quantity' | 'weather'> {
+  const found = seed.items.find((s) => s.category === item.category && s.name === item.name)
+  return { quantity: found?.quantity ?? null, weather: (found?.weather as Weather | undefined) ?? null }
+}
+
 function starterCatalog(): Catalog {
-  const items = seed.items.map((i) => ({ id: newId(), name: i.name, category: i.category, perPerson: i.perPerson }))
+  const items = seed.items.map((i) => ({ id: newId(), name: i.name, category: i.category, perPerson: i.perPerson, ...preset(i) }))
   return {
     items,
     templates: [
@@ -58,10 +65,10 @@ function starterCatalog(): Catalog {
   }
 }
 
-function startList(catalog: Catalog, ownerId: string, title: string, templateIds: string[]): StoredList {
+function startList(catalog: Catalog, ownerId: string, trip: Trip, templateIds: string[]): StoredList {
   return {
     id: newId(),
-    title,
+    ...trip,
     templateNames: catalog.templates.filter((t) => templateIds.includes(t.id)).map((t) => t.name),
     createdAt: now(),
     ownerId,
@@ -77,8 +84,8 @@ function sample(): Data {
   ]
   const catalogs = { eljo: starterCatalog(), mia: starterCatalog() }
   const template = (name: string) => catalogs.eljo.templates.filter((t) => t.name === name).map((t) => t.id)
-  const bike = startList(catalogs.eljo, 'eljo', 'Radtour am Sonntag', template('Fahrradausflug'))
-  const cup = startList(catalogs.eljo, 'eljo', 'Turnier in Köln', template('Turnier'))
+  const bike = startList(catalogs.eljo, 'eljo', { title: 'Radtour am Sonntag', days: 1, weather: null }, template('Fahrradausflug'))
+  const cup = startList(catalogs.eljo, 'eljo', { title: 'Turnier in Köln', days: 3, weather: 'warm' }, template('Turnier'))
   cup.memberIds.push('mia')
   cup.items.forEach((item, n) => {
     if (n % 4 < 2 && n < 30) item.by = [n % 4 === 0 ? 'eljo' : 'mia']
@@ -87,14 +94,22 @@ function sample(): Data {
   return { accounts, catalogs, lists: [bike, cup], invites: [], audit: [], me: 'eljo' }
 }
 
-/** Vorschauen, die vor „Jeder selbst“ gespeichert wurden. */
+/** Vorschauen, die mit einer älteren Fassung gespeichert wurden. */
 function upgrade(old: Data): Data {
   const own = (item: Item) =>
     item.perPerson ?? seed.items.some((s) => s.perPerson && s.category === item.category && s.name === item.name)
-  for (const c of Object.values(old.catalogs)) for (const i of c.items) i.perPerson = own(i)
+  for (const c of Object.values(old.catalogs)) for (const i of c.items) {
+    i.perPerson = own(i)
+    Object.assign(i, { ...preset(i), ...i })
+  }
+  for (const l of old.lists) {
+    l.days ??= null
+    l.weather ??= null
+  }
   for (const i of old.lists.flatMap((l) => l.items)) {
     i.perPerson = own(i)
     i.personId ??= null
+    Object.assign(i, { ...preset(i), ...i })
     i.by = ([] as (string | null)[]).concat(i.by).filter((id) => id !== null)
   }
   return old
@@ -168,19 +183,23 @@ function putInTemplates(itemId: string, templateIds: string[]) {
 
 const isChecked = (i: StoredItem) => (i.perPerson ? i.by.includes(user!.id) : i.by.length > 0)
 
+const visible = (l: StoredList) => l.items.filter((i) => fitsWeather(i, l.weather))
+
 const summary = (l: StoredList): ListSummary => ({
   id: l.id,
   title: l.title,
   templateNames: l.templateNames,
   createdAt: l.createdAt,
-  total: l.items.length,
-  packed: l.items.filter(isChecked).length,
+  days: l.days,
+  weather: l.weather,
+  total: visible(l).length,
+  packed: visible(l).filter(isChecked).length,
   members: l.memberIds.map((id) => ({
     id,
     name: nameOf(id) ?? '?',
     isOwner: id === l.ownerId,
-    ownTotal: l.items.filter((i) => i.perPerson || i.personId === id).length,
-    ownPacked: l.items.filter((i) => (i.perPerson ? i.by.includes(id) : i.personId === id && i.by.length > 0)).length,
+    ownTotal: visible(l).filter((i) => i.perPerson || i.personId === id).length,
+    ownPacked: visible(l).filter((i) => (i.perPerson ? i.by.includes(id) : i.personId === id && i.by.length > 0)).length,
   })),
 })
 
@@ -246,17 +265,17 @@ export const backend: typeof realBackend = {
   getAudit: () => read(() => data.audit),
 
   getCatalog: () => read(catalog),
-  addItem: ({ name, category, perPerson, templateIds }) =>
+  addItem: ({ name, category, perPerson, quantity, weather, templateIds }) =>
     write(() => {
       checkUnique(name, category)
       const id = newId()
-      catalog().items.push({ id, name, category, perPerson })
+      catalog().items.push({ id, name, category, perPerson, quantity, weather })
       putInTemplates(id, templateIds)
     }),
-  updateItem: (id, { name, category, perPerson, templateIds }) =>
+  updateItem: (id, { name, category, perPerson, quantity, weather, templateIds }) =>
     write(() => {
       checkUnique(name, category, id)
-      Object.assign(catalog().items.find((i) => i.id === id)!, { name, category, perPerson })
+      Object.assign(catalog().items.find((i) => i.id === id)!, { name, category, perPerson, quantity, weather })
       putInTemplates(id, templateIds)
     }),
   deleteItem: (id) =>
@@ -291,19 +310,20 @@ export const backend: typeof realBackend = {
   getList: (id) =>
     read((): PackList => {
       const l = list(id)
-      const items = l.items.map((i) => {
-        const { by, ...rest } = i
+      const items = visible(l).map((i) => {
+        const { by, weather: _, ...rest } = i
         return { ...rest, checked: isChecked(i), checkedBy: by.map((id) => nameOf(id) ?? '?') }
       })
       return { ...summary(l), items }
     }),
-  createList: ({ title, templateIds }) =>
+  createList: ({ title, days, weather, templateIds }) =>
     write(() => {
-      const created = startList(catalog(), user!.id, title.trim(), templateIds)
+      const created = startList(catalog(), user!.id, { title: title.trim(), days, weather }, templateIds)
       data.lists.push(created)
       return created.id
     }),
-  renameList: (id, title) => write(() => void (list(id).title = title.trim())),
+  updateList: (id, { title, days, weather }) =>
+    write(() => void Object.assign(list(id), { title: title.trim(), days, weather })),
   resetList: (id) => write(() => list(id).items.forEach((i) => void (i.by = []))),
   deleteList: (id) => write(() => void (data.lists = data.lists.filter((l) => l !== list(id)))),
   setChecked: (listId, itemId, checked) =>
@@ -321,12 +341,12 @@ export const backend: typeof realBackend = {
         if (!who.perPerson) item.by = item.by.slice(0, 1)
       }
     }),
-  addListItem: (listId, { name, category, perPerson, personId }) =>
+  addListItem: (listId, { name, category, quantity, perPerson, personId }) =>
     write(() => {
       const { items } = list(listId)
       if (items.some((i) => i.category === category && same(i.name, name)))
-        throw new AppError(`„${name}“ steht schon auf der Liste.`)
-      items.push({ id: newId(), name, category, perPerson, personId, by: [] })
+        throw new AppError(`„${name}“ steht schon auf der Liste, vielleicht wegen des Wetters ausgeblendet.`)
+      items.push({ id: newId(), name, category, quantity, weather: null, perPerson, personId, by: [] })
     }),
   removeListItem: (listId, itemId) =>
     write(() => {

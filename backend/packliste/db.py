@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS items (
     name_key TEXT NOT NULL,
     -- Auf geteilten Listen bringt das jeder selbst mit.
     per_person INTEGER NOT NULL DEFAULT 0,
+    -- Mengenregel als JSON (catalog.Quantity); die App rechnet daraus mit den Tagen der Liste.
+    quantity TEXT,
+    -- Nur bei diesem Wetter nötig; leer = immer.
+    weather TEXT CHECK (weather IN ('cold', 'warm')),
     UNIQUE (owner_id, category, name_key)
 );
 CREATE TABLE IF NOT EXISTS templates (
@@ -80,6 +84,9 @@ CREATE TABLE IF NOT EXISTS lists (
     owner_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
     title TEXT NOT NULL,
     template_names TEXT NOT NULL,
+    days INTEGER,
+    -- Blendet aus, was nur bei anderem Wetter nötig ist; leer = alles zeigen.
+    weather TEXT CHECK (weather IN ('cold', 'warm')),
     share_token TEXT NOT NULL UNIQUE,
     created_at INTEGER NOT NULL
 );
@@ -98,6 +105,8 @@ CREATE TABLE IF NOT EXISTS list_items (
     -- Bringt jeder selbst mit, oder eine bestimmte Person, oder (beides leer) irgendwer für alle.
     per_person INTEGER NOT NULL DEFAULT 0,
     person_id INTEGER REFERENCES users ON DELETE SET NULL,
+    quantity TEXT,
+    weather TEXT CHECK (weather IN ('cold', 'warm')),
     -- Der gemeinsame Haken; bei per_person zählen stattdessen die Zeilen in list_checks.
     checked INTEGER NOT NULL DEFAULT 0,
     -- Getrennt von checked: Löscht jemand sein Konto, bleibt der Haken.
@@ -141,11 +150,28 @@ def _upgrade(con: sqlite3.Connection) -> None:
             ("items", "per_person", "INTEGER NOT NULL DEFAULT 0"),
             ("list_items", "per_person", "INTEGER NOT NULL DEFAULT 0"),
             ("list_items", "person_id", "INTEGER REFERENCES users ON DELETE SET NULL"),
+            ("lists", "days", "INTEGER"),
+            ("items", "quantity", "TEXT"),
+            ("list_items", "quantity", "TEXT"),
+            ("lists", "weather", "TEXT CHECK (weather IN ('cold', 'warm'))"),
+            ("items", "weather", "TEXT CHECK (weather IN ('cold', 'warm'))"),
+            ("list_items", "weather", "TEXT CHECK (weather IN ('cold', 'warm'))"),
         ):
             if any(c["name"] == column for c in con.execute(f"PRAGMA table_info({table})")):
                 continue
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
-            if table == "items":
+            if table != "lists" and column in ("quantity", "weather"):
+                # Auf laufenden Listen wirkt beides erst, wenn jemand Tage oder Wetter angibt.
+                encode = json.dumps if column == "quantity" else str
+                con.executemany(
+                    f"UPDATE {table} SET {column} = ? WHERE category = ? AND name_key = ?",
+                    [
+                        (encode(i[column]), i["category"], name_key(i["name"]))
+                        for i in starter()["items"]
+                        if column in i
+                    ],
+                )
+            if (table, column) == ("items", "per_person"):
                 con.executemany(
                     "UPDATE items SET per_person = 1 WHERE category = ? AND name_key = ?",
                     [(i["category"], name_key(i["name"])) for i in starter()["items"] if i["perPerson"]],

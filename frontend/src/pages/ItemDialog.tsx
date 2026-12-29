@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { backend } from '../backend'
 import type { Catalog, Item } from '../backend/types'
 import { CATEGORIES } from '../lib'
-import { CategoryField, Chips, Dialog, Field, Form, Segmented } from '../ui'
+import { CategoryField, Chips, Dialog, draftOf, Field, Form, QuantityField, quantityOf, Segmented, WeatherField } from '../ui'
 
 /** Gegenstand anlegen (item = null) oder bearbeiten. */
 export function ItemDialog({
@@ -26,6 +26,8 @@ export function ItemDialog({
   const [name, setName] = useState(item?.name ?? initialName)
   const [category, setCategory] = useState(item?.category ?? initialCategory)
   const [perPerson, setPerPerson] = useState(item?.perPerson ?? false)
+  const [quantity, setQuantity] = useState(() => draftOf(item?.quantity ?? null))
+  const [weather, setWeather] = useState(item?.weather ?? null)
   const [templateIds, setTemplateIds] = useState(
     item ? catalog.templates.filter((t) => t.itemIds.includes(item.id)).map((t) => t.id) : initialTemplateIds,
   )
@@ -35,7 +37,7 @@ export function ItemDialog({
         submit={item ? 'Speichern' : 'Anlegen'}
         busyText={item ? 'Speichert …' : 'Legt an …'}
         onSubmit={async () => {
-          const input = { name: name.trim(), category: category.trim(), perPerson, templateIds }
+          const input = { name: name.trim(), category: category.trim(), perPerson, quantity: quantityOf(quantity), weather, templateIds }
           if (item) await backend.updateItem(item.id, input)
           else await backend.addItem(input)
           onSaved(input.category)
@@ -56,6 +58,14 @@ export function ItemDialog({
           value={category}
           known={[...catalog.items.map((i) => i.category), category].filter(Boolean)}
           onChange={setCategory}
+        />
+        <QuantityField value={quantity} onChange={setQuantity} />
+        <WeatherField
+          label="Bei welchem Wetter?"
+          none="Immer"
+          hint="Fehlt auf Packlisten, bei denen das andere Wetter eingestellt ist."
+          value={weather}
+          onChange={setWeather}
         />
         <div className="field">
           Wer bringt es mit?

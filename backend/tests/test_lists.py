@@ -230,12 +230,18 @@ def test_older_databases_are_upgraded(eljo):
         con.execute("ALTER TABLE items DROP COLUMN per_person")
         con.execute("ALTER TABLE list_items DROP COLUMN per_person")
         con.execute("ALTER TABLE list_items DROP COLUMN person_id")
+        for table, column in (("items", "quantity"), ("list_items", "quantity"), ("lists", "days"), *((t, "weather") for t in ("items", "list_items", "lists"))):
+            con.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
     db.init()
     db.init()
     items = {i["name"]: i["perPerson"] for i in eljo.get("/api/catalog").json()["items"]}
     assert items["Zahnbürste"] and not items["Zelt"]
     # Laufende Listen verhalten sich weiter wie bisher.
     assert not any(i["perPerson"] for i in eljo.get(f"/api/lists/{list_id}").json()["items"])
+    # Mengenregeln kommen dazu, zählen dort aber erst mit eingetragenen Tagen.
+    packlist = eljo.get(f"/api/lists/{list_id}").json()
+    assert packlist["days"] is None
+    assert next(i for i in packlist["items"] if i["name"] == "Unterhosen")["quantity"] == PER_DAY
 
 
 def test_item_for_one_person(eljo, mia, shared):
@@ -261,3 +267,54 @@ def test_item_for_one_person(eljo, mia, shared):
     # Wer nicht mehr mitpackt, bringt auch nichts mehr mit.
     eljo.delete(f"{base}/members/{person['Mia']}")
     assert all(i["personId"] is None for i in eljo.get(base).json()["items"])
+
+
+PER_DAY = {"amount": 1, "perDays": 1, "extra": 1, "max": None}
+
+
+def test_quantities_and_days(eljo):
+    socks = next(i for i in eljo.get("/api/catalog").json()["items"] if i["name"] == "Socken")
+    assert socks["quantity"] == PER_DAY
+    rule = {"amount": 2, "perDays": 3, "extra": 0, "max": 8}
+    body = {"name": "Socken", "category": "Kleider", "perPerson": True, "quantity": rule}
+    assert eljo.put(f"/api/items/{socks['id']}", json=body).status_code == 204
+    assert eljo.put(f"/api/items/{socks['id']}", json=body | {"quantity": {"amount": 0}}).status_code == 422
+
+    template = eljo.get("/api/catalog").json()["templates"][0]["id"]
+    new = {"title": "Italien", "templateIds": [template], "days": 5}
+    assert eljo.post("/api/lists", json=new | {"days": 0}).status_code == 422
+    base = f"/api/lists/{eljo.post('/api/lists', json=new).json()['id']}"
+    packlist = eljo.get(base).json()
+    assert packlist["days"] == 5
+    assert next(i for i in packlist["items"] if i["name"] == "Socken")["quantity"] == rule
+    assert next(i for i in packlist["items"] if i["name"] == "Zelt")["quantity"] is None
+
+    eljo.put(base, json={"title": "Italien", "days": 7})
+    eljo.post(f"{base}/items", json={"name": "Hut", "category": "Kleider", "quantity": {"amount": 2}})
+    packlist = eljo.get(base).json()
+    assert packlist["days"] == 7
+    assert packlist["items"][-1]["quantity"] == {"amount": 2, "perDays": None, "extra": 0, "max": None}
+
+
+def test_weather_hides_what_does_not_fit(eljo):
+    template = eljo.get("/api/catalog").json()["templates"][0]["id"]
+    new = {"title": "Ski", "templateIds": [template]}
+    base = f"/api/lists/{eljo.post('/api/lists', json=new).json()['id']}"
+    everything = eljo.get(base).json()
+    trunks = next(i for i in everything["items"] if i["name"] == "Badehose")
+    eljo.put(f"{base}/items/{trunks['id']}", json={"checked": True})
+
+    assert eljo.put(base, json={"title": "Ski", "weather": "kalt"}).status_code == 422
+    eljo.put(base, json={"title": "Ski", "weather": "cold"})
+    cold = eljo.get(base).json()
+    names = {i["name"] for i in cold["items"]}
+    assert "Mütze" in names and "Zelt" in names and "Badehose" not in names
+    assert (cold["total"], cold["packed"]) == (len(names), 0)
+    assert cold["members"][0]["ownPacked"] == 0
+    assert cold["members"][0]["ownTotal"] == sum(i["perPerson"] for i in cold["items"])
+
+    # Beim Zurückschalten ist alles wieder da, auch der Haken.
+    eljo.put(base, json={"title": "Ski", "weather": "warm"})
+    warm = eljo.get(base).json()
+    assert "Mütze" not in {i["name"] for i in warm["items"]}
+    assert warm["packed"] == 1

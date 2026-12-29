@@ -8,6 +8,7 @@ import {
   type ListSummary,
   type PackList,
   type Session,
+  type Trip,
   type User,
   type Who,
 } from './types'
@@ -166,9 +167,9 @@ export const backend = {
 
   getLists: () => get<ListSummary[]>('/lists'),
   getList: (id: string) => get<PackList>(`/lists/${id}`),
-  createList: (input: { title: string; templateIds: string[] }) =>
+  createList: (input: Trip & { templateIds: string[] }) =>
     post<{ id: string }>('/lists', input).then((r) => r.id),
-  renameList: (id: string, title: string) => put(`/lists/${id}`, { title }),
+  updateList: (id: string, input: Trip) => put(`/lists/${id}`, input),
   /** Alle Haken entfernen. */
   resetList: (id: string) => post(`/lists/${id}/reset`),
   /** Löscht die Liste für alle (nur Besitzer). */
@@ -176,7 +177,7 @@ export const backend = {
   setChecked: (listId: string, itemId: string, checked: boolean) =>
     put(`/lists/${listId}/items/${itemId}`, { checked }),
   setWho: (listId: string, itemIds: string[], who: Who) => put(`/lists/${listId}/who`, { itemIds, ...who }),
-  addListItem: (listId: string, input: { name: string; category: string } & Who) =>
+  addListItem: (listId: string, input: Pick<Item, 'name' | 'category' | 'quantity'> & Who) =>
     post(`/lists/${listId}/items`, input),
   removeListItem: (listId: string, itemId: string) => del(`/lists/${listId}/items/${itemId}`),
   /** Geheimer Schlüssel für den Teilen-Link. */

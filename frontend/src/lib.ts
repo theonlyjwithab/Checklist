@@ -1,4 +1,4 @@
-import type { Catalog, Item } from './backend/types'
+import type { Catalog, Item, Quantity, Weather } from './backend/types'
 
 export const CATEGORIES = [
   'Schlafsachen',
@@ -45,3 +45,27 @@ export function formatDate(seconds: number): string {
 }
 
 export const countItems = (n: number) => (n === 1 ? '1 Gegenstand' : `${n} Gegenstände`)
+
+export const countDays = (n: number) => (n === 1 ? '1 Tag' : `${n} Tage`)
+
+/** Wie viel für die Reise nötig ist; null, wenn nichts festgelegt ist oder die Tage fehlen. */
+export function countFor(quantity: Quantity | null, days: number | null): number | null {
+  if (!quantity) return null
+  const { amount, perDays, extra, max } = quantity
+  if (perDays === null) return amount
+  if (days === null) return null
+  return Math.min(Math.ceil(days / perDays) * amount + extra, max ?? Infinity)
+}
+
+/** Die Regel in Worten, z. B. „1 je Tag + 1, höchstens 8“. */
+export function describeQuantity({ amount, perDays, extra, max }: Quantity): string {
+  if (perDays === null) return `${amount} Stück`
+  const base = perDays === 1 ? `${amount} je Tag` : `${amount} je ${perDays} Tage`
+  return base + (extra ? ` + ${extra}` : '') + (max ? `, höchstens ${max}` : '')
+}
+
+export const WEATHER: Record<Weather, string> = { cold: 'Kalt', warm: 'Warm' }
+
+/** Ob etwas beim Wetter der Reise auf die Liste gehört. */
+export const fitsWeather = (item: { weather: Weather | null }, weather: Weather | null) =>
+  !weather || !item.weather || item.weather === weather

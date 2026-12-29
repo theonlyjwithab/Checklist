@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { backend } from '../backend'
-import type { ListSummary } from '../backend/types'
+import type { ListSummary, Weather } from '../backend/types'
 import { useData } from '../hooks'
-import { countItems, formatDate, itemsOfTemplates } from '../lib'
+import { countDays, countItems, fitsWeather, formatDate, itemsOfTemplates, WEATHER } from '../lib'
 import { go } from '../navigation'
-import { Card, Chips, Dialog, Empty, ErrorState, Field, Form, Icon, Loading, PageHeader, Progress } from '../ui'
+import { Card, Chips, Dialog, Empty, ErrorState, Field, Form, Icon, Loading, NumberField, PageHeader, Progress, WeatherField } from '../ui'
 
 const isDone = (l: ListSummary) => l.total > 0 && l.packed === l.total
 
@@ -53,6 +53,8 @@ function Lists({ lists }: { lists: ListSummary[] }) {
                 <span className="muted small">
                   {[
                     formatDate(l.createdAt),
+                    l.days && countDays(l.days),
+                    l.weather && WEATHER[l.weather].toLowerCase(),
                     l.templateNames.join(' + '),
                     others === 1 ? 'zu zweit' : others > 1 && `zu ${others + 1}`,
                   ]
@@ -78,15 +80,17 @@ function Lists({ lists }: { lists: ListSummary[] }) {
 function NewList({ onClose }: { onClose(): void }) {
   const { data: catalog, error } = useData(() => backend.getCatalog(), [])
   const [title, setTitle] = useState('')
+  const [days, setDays] = useState<number | null>(null)
+  const [weather, setWeather] = useState<Weather | null>(null)
   const [chosen, setChosen] = useState<string[]>([])
-  const count = catalog ? itemsOfTemplates(catalog, chosen).length : 0
+  const count = catalog ? itemsOfTemplates(catalog, chosen).filter((i) => fitsWeather(i, weather)).length : 0
   return (
     <Dialog guard title="Packliste starten" onClose={onClose}>
       <Form
         submit="Starten"
         busyText="Startet …"
         disabled={!catalog}
-        onSubmit={async () => go(`liste/${await backend.createList({ title, templateIds: chosen })}`)}
+        onSubmit={async () => go(`liste/${await backend.createList({ title, days, weather, templateIds: chosen })}`)}
       >
         <Field label="Anlass">
           <input
@@ -100,6 +104,21 @@ function NewList({ onClose }: { onClose(): void }) {
             onChange={(e) => setTitle(e.target.value)}
           />
         </Field>
+        <NumberField
+          label="Wie viele Tage?"
+          hint="Freiwillig. Daraus ergibt sich zum Beispiel die Zahl der T-Shirts."
+          max={365}
+          placeholder="z. B. 5"
+          value={days}
+          onChange={setDays}
+        />
+        <WeatherField
+          label="Wetter"
+          none="Egal"
+          hint="Blendet aus, was nur bei anderem Wetter nötig ist."
+          value={weather}
+          onChange={setWeather}
+        />
         <Chips
           label="Vorlagen"
           options={catalog?.templates ?? []}

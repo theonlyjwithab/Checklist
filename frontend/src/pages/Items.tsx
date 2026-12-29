@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { backend } from '../backend'
 import type { Item } from '../backend/types'
 import { useData } from '../hooks'
-import { groupByCategory } from '../lib'
+import { describeQuantity, groupByCategory, WEATHER } from '../lib'
 import { notify } from '../notice'
 import { Card, ConfirmDialog, Empty, ErrorState, Field, IconButton, Loading, PageHeader } from '../ui'
 import { ItemDialog } from './ItemDialog'
@@ -19,7 +19,14 @@ export function Items() {
   const query = search.trim().toLocaleLowerCase('de')
   const visible = catalog?.items.filter((i) => i.name.toLocaleLowerCase('de').includes(query)) ?? []
   const details = (item: Item) =>
-    [item.perPerson && 'bringt jeder mit', usedIn(item)].filter(Boolean).join(' · ')
+    [
+      item.quantity && describeQuantity(item.quantity),
+      item.weather && `nur ${WEATHER[item.weather].toLowerCase()}`,
+      item.perPerson && 'bringt jeder mit',
+      usedIn(item),
+    ]
+      .filter(Boolean)
+      .join(' · ')
   const usedIn = (item: Item) =>
     catalog?.templates
       .filter((t) => t.itemIds.includes(item.id))
